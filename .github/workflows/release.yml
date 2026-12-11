@@ -91,7 +91,7 @@ jobs:
 
   macos:
     needs: check
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: jurplel/install-qt-action@v4
@@ -102,10 +102,28 @@ jobs:
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLOOM_BUILD_TESTS=OFF \
                 -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
           cmake --build build
-      - name: Disk image
+      - name: Deploy Qt runtime into the bundle
+        run: macdeployqt build/Loom.app
+
+      # macdeployqt -dmg is flaky on hosted runners: XProtect and Spotlight scan the fresh bundle
+      # in the background and hdiutil fails with "Resource busy". Build the dmg ourselves and retry.
+      - name: Disk image (with retry)
         run: |
-          macdeployqt build/Loom.app -dmg
-          mv build/Loom.dmg Loom-macos-universal.dmg
+          sudo mdutil -a -i off || true
+          rm -rf dmg && mkdir dmg
+          cp -R build/Loom.app dmg/
+          ln -s /Applications dmg/Applications
+          sync
+          for attempt in 1 2 3 4 5 6; do
+            hdiutil detach /Volumes/Loom -force >/dev/null 2>&1 || true
+            if hdiutil create -volname Loom -srcfolder dmg -ov -format UDZO Loom-macos-universal.dmg; then
+              break
+            fi
+            if [ "$attempt" = 6 ]; then echo "hdiutil kept failing"; exit 1; fi
+            echo "hdiutil busy (attempt $attempt), waiting for background scans..."
+            sleep $((attempt * 15))
+          done
+          hdiutil verify Loom-macos-universal.dmg
       - uses: actions/upload-artifact@v4
         with: { name: macos, path: Loom-macos-universal.dmg, if-no-files-found: error }
 
