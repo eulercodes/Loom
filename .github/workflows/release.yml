@@ -16,7 +16,7 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Tag matches CMake version
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -27,10 +27,10 @@ jobs:
     needs: check
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: jurplel/install-qt-action@v4
         with: { version: "${{ env.QT_VERSION }}", cache: true }
-      - uses: seanmiddleditch/gha-setup-ninja@v5
+      - uses: seanmiddleditch/gha-setup-ninja@v6
       - name: System packages
         run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0 file
       - name: Build
@@ -52,18 +52,18 @@ jobs:
             -d AppDir/usr/share/applications/loom.desktop \
             -i packaging/linux/icons/hicolor/256x256/apps/loom.png \
             --plugin qt --output appimage
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: linux, path: Loom-x86_64.AppImage, if-no-files-found: error }
 
   windows:
     needs: check
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: jurplel/install-qt-action@v4
         with: { version: "${{ env.QT_VERSION }}", arch: win64_msvc2019_64, cache: true }
       - uses: ilammy/msvc-dev-cmd@v1
-      - uses: seanmiddleditch/gha-setup-ninja@v5
+      - uses: seanmiddleditch/gha-setup-ninja@v6
       - name: Build
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLOOM_BUILD_TESTS=OFF
@@ -81,7 +81,7 @@ jobs:
           choco install innosetup -y --no-progress
           $v = "${{ github.ref_name }}".TrimStart("v"); if ($v -eq "main" -or $v -eq "") { $v = "0.0.0" }
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" packaging\windows\loom.iss
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: |
@@ -93,10 +93,10 @@ jobs:
     needs: check
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: jurplel/install-qt-action@v4
         with: { version: "${{ env.QT_VERSION }}", cache: true }
-      - uses: seanmiddleditch/gha-setup-ninja@v5
+      - uses: seanmiddleditch/gha-setup-ninja@v6
       - name: Build universal app
         run: |
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLOOM_BUILD_TESTS=OFF \
@@ -124,7 +124,7 @@ jobs:
             sleep $((attempt * 15))
           done
           hdiutil verify Loom-macos-universal.dmg
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: macos, path: Loom-macos-universal.dmg, if-no-files-found: error }
 
   publish:
@@ -132,8 +132,8 @@ jobs:
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with: { path: dist, merge-multiple: true }
       - name: Checksums and release notes
         run: |
@@ -150,7 +150,7 @@ jobs:
 
           You need Python 3.9+ installed; Loom creates its own virtual environments.
           EOF
-      - uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v3
         with:
           body_path: notes.md
           files: dist/*
