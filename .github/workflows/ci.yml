@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  QT_VERSION: "6.7.3"
+
+jobs:
+  build:
+    name: Build and test (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux,   os: ubuntu-24.04, qt_arch: "" }
+          - { name: Windows, os: windows-2022, qt_arch: win64_msvc2019_64 }
+          - { name: macOS,   os: macos-14,     qt_arch: "" }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: ${{ matrix.qt_arch }}
+          cache: true
+
+      - name: Linux system packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+
+      - uses: seanmiddleditch/gha-setup-ninja@v5
+
+      - name: Configure
+        shell: bash
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Unit tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Smoke test (starts the binary headless)
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          case "$RUNNER_OS" in
+            Windows) build/loom.exe --version ;;
+            macOS)   build/Loom.app/Contents/MacOS/Loom --version ;;
+            *)       build/loom --version ;;
+          esac
+
+  python:
+    name: Python bricks, runner and web viewer
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Byte-compile helper scripts
+        run: python -m py_compile resources/python/*.py scripts/*.py
+
+      - name: Scan scikit-learn and run both example pipelines for real
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --quiet scikit-learn
+          .venv/bin/python resources/python/introspect.py sklearn --out "$RUNNER_TEMP/sk.json"
+          python - <<'PY'
+          import json, os
+          d = json.load(open(os.environ["RUNNER_TEMP"] + "/sk.json"))
+          ids = {b["id"]: b for b in d["bricks"]}
+          assert len(d["bricks"]) > 500, len(d["bricks"])
+          assert ids["sklearn.linear_model.LogisticRegression"]["category"] == "Models"
+          assert ids["sklearn.preprocessing.StandardScaler"]["category"] == "Preprocessing"
+          print(len(d["bricks"]), "bricks")
+          PY
+          for f in clean leaky; do
+            .venv/bin/python resources/python/runner.py examples/${f}_pipeline.loom.json | tail -1 | grep '"finished"'
+          done
+
+      - name: Web viewer logic
+        run: node docs/viewer.test.js

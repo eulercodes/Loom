@@ -1,0 +1,444 @@
+{
+ "format": "loom-graph",
+ "version": 1,
+ "nodes": [
+  {
+   "id": 1,
+   "target": "sklearn.datasets.load_iris",
+   "kind": "function",
+   "title": "load_iris",
+   "category": "Datasets",
+   "package": "sklearn",
+   "x": 0,
+   "y": 100,
+   "params": {
+    "return_X_y": "True"
+   },
+   "brick": {
+    "id": "sklearn.datasets.load_iris",
+    "package": "sklearn",
+    "module": "sklearn.datasets",
+    "name": "load_iris",
+    "kind": "function",
+    "category": "Datasets",
+    "doc": "Load and return the iris dataset (classification).",
+    "params": [
+     {
+      "name": "return_X_y",
+      "default": "False",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "as_frame",
+      "default": "False",
+      "annotation": "",
+      "required": false
+     }
+    ],
+    "caps": []
+   }
+  },
+  {
+   "id": 2,
+   "target": "sklearn.model_selection.train_test_split",
+   "kind": "function",
+   "title": "train_test_split",
+   "category": "Model Selection",
+   "package": "sklearn",
+   "x": 250,
+   "y": 100,
+   "params": {
+    "test_size": "0.25",
+    "random_state": "0"
+   },
+   "brick": {
+    "id": "sklearn.model_selection.train_test_split",
+    "package": "sklearn",
+    "module": "sklearn.model_selection",
+    "name": "train_test_split",
+    "kind": "function",
+    "category": "Model Selection",
+    "doc": "Split arrays or matrices into random train and test subsets.",
+    "params": [
+     {
+      "name": "test_size",
+      "default": "None",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "train_size",
+      "default": "None",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "random_state",
+      "default": "None",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "shuffle",
+      "default": "True",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "stratify",
+      "default": "None",
+      "annotation": "",
+      "required": false
+     }
+    ],
+    "caps": []
+   }
+  },
+  {
+   "id": 3,
+   "target": "sklearn.preprocessing.StandardScaler",
+   "kind": "class",
+   "title": "StandardScaler",
+   "category": "Preprocessing",
+   "package": "sklearn",
+   "x": 500,
+   "y": 0,
+   "params": {},
+   "brick": {
+    "id": "sklearn.preprocessing.StandardScaler",
+    "package": "sklearn",
+    "module": "sklearn.preprocessing",
+    "name": "StandardScaler",
+    "kind": "class",
+    "category": "Preprocessing",
+    "doc": "Standardize features by removing the mean and scaling to unit variance.",
+    "params": [
+     {
+      "name": "copy",
+      "default": "True",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "with_mean",
+      "default": "True",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "with_std",
+      "default": "True",
+      "annotation": "",
+      "required": false
+     }
+    ],
+    "caps": [
+     "fit",
+     "fit_transform",
+     "transform"
+    ]
+   }
+  },
+  {
+   "id": 4,
+   "target": "loom.Transform",
+   "kind": "function",
+   "title": "Apply scaler to test",
+   "category": "Glue",
+   "package": "loom",
+   "x": 750,
+   "y": 200,
+   "params": {},
+   "brick": {
+    "id": "loom.Transform",
+    "package": "loom",
+    "module": "loom",
+    "name": "Transform",
+    "kind": "function",
+    "category": "Glue",
+    "doc": "Takes (fitted, X) and returns fitted.transform(X).",
+    "params": [],
+    "caps": []
+   }
+  },
+  {
+   "id": 5,
+   "target": "sklearn.linear_model.LogisticRegression",
+   "kind": "class",
+   "title": "LogisticRegression",
+   "category": "Models",
+   "package": "sklearn",
+   "x": 750,
+   "y": 0,
+   "params": {
+    "max_iter": "200"
+   },
+   "brick": {
+    "id": "sklearn.linear_model.LogisticRegression",
+    "package": "sklearn",
+    "module": "sklearn.linear_model",
+    "name": "LogisticRegression",
+    "kind": "class",
+    "category": "Models",
+    "doc": "Logistic Regression (aka logit, MaxEnt) classifier.",
+    "params": [
+     {
+      "name": "alpha",
+      "default": "1.0",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "C",
+      "default": "'deprecated'",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "l1_ratio",
+      "default": "0.0",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "dual",
+      "default": "'deprecated'",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "tol",
+      "default": "0.0001",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "fit_intercept",
+      "default": "True",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "intercept_scaling",
+      "default": "'deprecated'",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "class_weight",
+      "default": "None",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "random_state",
+      "default": "None",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "solver",
+      "default": "'auto'",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "max_iter",
+      "default": "100",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "verbose",
+      "default": "0",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "warm_start",
+      "default": "False",
+      "annotation": "",
+      "required": false
+     }
+    ],
+    "caps": [
+     "fit",
+     "predict",
+     "predict_proba",
+     "score"
+    ]
+   }
+  },
+  {
+   "id": 6,
+   "target": "loom.Predict",
+   "kind": "function",
+   "title": "Predict",
+   "category": "Glue",
+   "package": "loom",
+   "x": 1000,
+   "y": 100,
+   "params": {},
+   "brick": {
+    "id": "loom.Predict",
+    "package": "loom",
+    "module": "loom",
+    "name": "Predict",
+    "kind": "function",
+    "category": "Glue",
+    "doc": "Takes (model, X) and returns model.predict(X).",
+    "params": [],
+    "caps": []
+   }
+  },
+  {
+   "id": 7,
+   "target": "sklearn.metrics.accuracy_score",
+   "kind": "function",
+   "title": "accuracy_score",
+   "category": "Metrics",
+   "package": "sklearn",
+   "x": 1250,
+   "y": 100,
+   "params": {},
+   "brick": {
+    "id": "sklearn.metrics.accuracy_score",
+    "package": "sklearn",
+    "module": "sklearn.metrics",
+    "name": "accuracy_score",
+    "kind": "function",
+    "category": "Metrics",
+    "doc": "Accuracy classification score.",
+    "params": [
+     {
+      "name": "y_true",
+      "default": "",
+      "annotation": "",
+      "required": true
+     },
+     {
+      "name": "y_pred",
+      "default": "",
+      "annotation": "",
+      "required": true
+     },
+     {
+      "name": "normalize",
+      "default": "True",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "sample_weight",
+      "default": "None",
+      "annotation": "",
+      "required": false
+     }
+    ],
+    "caps": []
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": 1,
+   "to": 2,
+   "slot": 0
+  },
+  {
+   "from": 1,
+   "to": 2,
+   "slot": 1
+  },
+  {
+   "from": 2,
+   "to": 3,
+   "slot": 0
+  },
+  {
+   "from": 3,
+   "to": 4,
+   "slot": "obj"
+  },
+  {
+   "from": 2,
+   "to": 4,
+   "slot": 1
+  },
+  {
+   "from": 3,
+   "to": 5,
+   "slot": null
+  },
+  {
+   "from": 2,
+   "to": 5,
+   "slot": 2
+  },
+  {
+   "from": 5,
+   "to": 6,
+   "slot": null
+  },
+  {
+   "from": 4,
+   "to": 6,
+   "slot": null
+  },
+  {
+   "from": 2,
+   "to": 7,
+   "slot": 3
+  },
+  {
+   "from": 6,
+   "to": 7,
+   "slot": null
+  }
+ ],
+ "run": {
+  "1": {
+   "ms": 74.28,
+   "type": "tuple",
+   "shape": "len 2",
+   "bytes": -1
+  },
+  "2": {
+   "ms": 2.71,
+   "type": "list",
+   "shape": "len 4",
+   "bytes": -1
+  },
+  "3": {
+   "ms": 0.86,
+   "type": "ndarray",
+   "shape": "(112, 4)",
+   "bytes": 3584
+  },
+  "4": {
+   "ms": 0.12,
+   "type": "ndarray",
+   "shape": "(38, 4)",
+   "bytes": 1216
+  },
+  "5": {
+   "ms": 13.9,
+   "type": "LogisticRegression",
+   "shape": "",
+   "bytes": -1
+  },
+  "6": {
+   "ms": 0.46,
+   "type": "ndarray",
+   "shape": "(38)",
+   "bytes": 304
+  },
+  "7": {
+   "ms": 0.74,
+   "type": "float",
+   "shape": "",
+   "bytes": -1
+  }
+ }
+}

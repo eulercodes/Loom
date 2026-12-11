@@ -1,0 +1,43 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Attach the pipeline (File > Save) if you can. It is a small JSON file.
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - Windows
+        - macOS
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Loom version
+      description: "Help > About, or run: loom --version"
+  - type: input
+    id: python
+    attributes:
+      label: Python version and packages involved
+      placeholder: "3.12, scikit-learn 1.5"
+  - type: textarea
+    id: log
+    attributes:
+      label: Environment log or run log
+      render: text

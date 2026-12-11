@@ -1,0 +1,139 @@
+name: Release
+
+# Push a tag such as v0.1.0 (it must match the version in CMakeLists.txt).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  QT_VERSION: "6.7.3"
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches CMake version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          cmake_version=$(sed -n 's/^project(Loom VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          [ "v$cmake_version" = "${GITHUB_REF_NAME}" ] || { echo "Tag ${GITHUB_REF_NAME} != CMake version v$cmake_version"; exit 1; }
+
+  linux:
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with: { version: "${{ env.QT_VERSION }}", cache: true }
+      - uses: seanmiddleditch/gha-setup-ninja@v5
+      - name: System packages
+        run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0 file
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr -DLOOM_BUILD_TESTS=OFF
+          cmake --build build
+          DESTDIR="$PWD/AppDir" cmake --install build
+      - name: Bundle AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          OUTPUT: Loom-x86_64.AppImage
+        run: |
+          base=https://github.com/linuxdeploy
+          wget -q $base/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          wget -q $base/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x linuxdeploy*.AppImage
+          export QMAKE="$(which qmake6 || which qmake)"
+          ./linuxdeploy-x86_64.AppImage --appdir AppDir \
+            -d AppDir/usr/share/applications/loom.desktop \
+            -i packaging/linux/icons/hicolor/256x256/apps/loom.png \
+            --plugin qt --output appimage
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: Loom-x86_64.AppImage, if-no-files-found: error }
+
+  windows:
+    needs: check
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with: { version: "${{ env.QT_VERSION }}", arch: win64_msvc2019_64, cache: true }
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: seanmiddleditch/gha-setup-ninja@v5
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLOOM_BUILD_TESTS=OFF
+          cmake --build build
+      - name: Deploy Qt runtime
+        run: |
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item build\loom.exe dist\Loom.exe
+          windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw dist\Loom.exe
+          Copy-Item LICENSE dist\
+      - name: Zip
+        run: Compress-Archive -Path dist\* -DestinationPath Loom-windows-x64.zip
+      - name: Installer (Inno Setup)
+        run: |
+          choco install innosetup -y --no-progress
+          $v = "${{ github.ref_name }}".TrimStart("v"); if ($v -eq "main" -or $v -eq "") { $v = "0.0.0" }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" packaging\windows\loom.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            Loom-windows-x64.zip
+            Loom-windows-x64-setup.exe
+          if-no-files-found: error
+
+  macos:
+    needs: check
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with: { version: "${{ env.QT_VERSION }}", cache: true }
+      - uses: seanmiddleditch/gha-setup-ninja@v5
+      - name: Build universal app
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DLOOM_BUILD_TESTS=OFF \
+                -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+          cmake --build build
+      - name: Disk image
+        run: |
+          macdeployqt build/Loom.app -dmg
+          mv build/Loom.dmg Loom-macos-universal.dmg
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: Loom-macos-universal.dmg, if-no-files-found: error }
+
+  publish:
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - name: Checksums and release notes
+        run: |
+          cd dist && sha256sum * > SHA256SUMS.txt && cd ..
+          ver="${GITHUB_REF_NAME#v}"
+          awk -v v="$ver" '$0 ~ "^## \\["v"\\]" {p=1; next} /^## \[/ {p=0} p' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "See the changelog for details." > notes.md
+          cat >> notes.md <<'EOF'
+
+          ### Installing
+          - **Linux**: `chmod +x Loom-x86_64.AppImage && ./Loom-x86_64.AppImage`
+          - **Windows**: run the installer, or unzip the portable build. SmartScreen may warn because the build is unsigned.
+          - **macOS**: open the disk image and drag Loom to Applications. The app is unsigned: right-click, Open the first time.
+
+          You need Python 3.9+ installed; Loom creates its own virtual environments.
+          EOF
+      - uses: softprops/action-gh-release@v2
+        with:
+          body_path: notes.md
+          files: dist/*
+          fail_on_unmatched_files: true

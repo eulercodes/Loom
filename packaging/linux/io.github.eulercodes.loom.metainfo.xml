@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.eulercodes.loom</id>
+  <name>Loom</name>
+  <summary>Weave machine learning pipelines from any Python package</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer_name>Ehsan Asgharzadeh</developer_name>
+  <description>
+    <p>Loom scans any Python package inside a virtual environment, turns its classes and functions into bricks,
+    and lets you connect them into a model on a canvas. Run the pipeline and watch the data flow, with timings and
+    shapes on every connection. An integrated LLM reviews the pipeline for data leakage and bottlenecks.</p>
+  </description>
+  <launchable type="desktop-id">loom.desktop</launchable>
+  <url type="homepage">https://eulercodes.github.io/loom/</url>
+  <url type="bugtracker">https://github.com/eulercodes/loom/issues</url>
+  <provides><binary>loom</binary></provides>
+  <releases><release version="0.1.0" date="2026-12-10"/></releases>
+  <content_rating type="oars-1.1"/>
+</component>

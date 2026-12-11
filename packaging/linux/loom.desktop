@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Loom
+GenericName=Visual ML pipeline builder
+Comment=Weave machine learning pipelines from any Python package
+Exec=loom
+Icon=loom
+Terminal=false
+Categories=Development;Science;DataVisualization;
+Keywords=machine learning;ai;ml;python;pipeline;visual;
+StartupWMClass=loom
