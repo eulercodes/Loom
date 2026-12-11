@@ -297,8 +297,10 @@ void InspectorPanel::show(Graph *g, int id, const NodeStats *stats)
         const int nid = n->id;
         connect(edit, &QLineEdit::textEdited, this, [this, g, nid, name = p.name](const QString &v) {
             if (Node *nn = g->node(nid)) {
-                if (v.isEmpty()) nn->params.remove(name);
-                else nn->params[name] = v;
+                if (v.isEmpty())
+                    nn->params.remove(name);
+                else
+                    nn->params[name] = v;
                 emit edited();
             }
         });

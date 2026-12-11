@@ -46,7 +46,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
         statusBar()->showMessage("Scan failed. See the Environment log.", 8000);
     });
 
-    connect(&m_session, &RunSession::planned, this, [this](const QVector<int> &) {});
     connect(&m_session, &RunSession::flow, this, [this](int s, int d) { Step st{Step::Flow}; st.a = s; st.b = d; enqueue(st); });
     connect(&m_session, &RunSession::nodeStarted, this, [this](int id) { Step st{Step::Start}; st.a = id; enqueue(st); });
     connect(&m_session, &RunSession::nodeDone, this, [this](int id, const NodeStats &s) {
