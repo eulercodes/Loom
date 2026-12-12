@@ -49,7 +49,7 @@ h2{font-size:clamp(28px,3.6vw,40px);letter-spacing:-.02em;margin:0 0 12px}
 .step h3{margin:6px 0 6px;font-size:18px}.step p{margin:0;color:var(--muted);font-size:15px}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
 .card{padding:22px;background:var(--panel);border:1px solid var(--line);border-radius:14px;transition:border-color .2s,transform .2s}
-.card:hover{border-color:rgba(61,214,200,.5);transform:translateY(-2px)}
+.card figure,figure.card{margin:0}.card:hover{border-color:rgba(61,214,200,.5);transform:translateY(-2px)}
 .card h3{margin:0 0 6px;font-size:17px}.card p{margin:0;color:var(--muted);font-size:15px}
 .card code,.lead code,p code{font:13px var(--mono);background:var(--raised);padding:1px 6px;border-radius:5px}
 #viewer{background:linear-gradient(180deg,transparent,rgba(22,24,32,.7) 12%,rgba(22,24,32,.7) 88%,transparent)}
@@ -67,6 +67,9 @@ select{background:var(--raised);color:var(--text);border:1px solid var(--line);b
 .finding.high{border-left-color:var(--danger)}.finding.warning{border-left-color:var(--warn)}
 .finding b{display:block;font-size:14px;line-height:1.35}.finding span{display:block;font:11px var(--mono);color:var(--muted);margin:3px 0 5px}.finding em{font-style:normal;font-size:13px;color:#c4ccda}
 .ok{color:var(--muted);font-size:14px}
+.curve{margin:14px 0 4px;padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.curve b{display:block;font-size:13px}.curve span{font:11px var(--mono);color:var(--muted)}
+#code{margin-top:14px;font-size:13px;color:var(--muted)}#code pre{margin:8px 0 0;font-size:11px;max-height:220px}
 .edge{fill:none;stroke:#6b7488;stroke-width:1.8;opacity:.6}.edge.active{stroke:var(--teal);stroke-width:2.6;opacity:1}
 .dot{fill:#fff}
 .tag rect{fill:var(--bg);stroke:var(--line)}.tag text{fill:var(--text);font:600 9px var(--mono)}
@@ -92,14 +95,14 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between}
 <body>
 <nav><div class="wrap">
   <a class="brand" href="#top"><img src="assets/logo.png" alt="">Loom</a>
-  <div class="links"><a href="#how">How it works</a><a href="#features">Features</a><a href="#viewer">Viewer</a><a href="#download">Download</a><a href="https://github.com/eulercodes/loom">GitHub</a></div>
+  <div class="links"><a href="#how">How it works</a><a href="#features">Features</a><a href="#tour">Tour</a><a href="#viewer">Viewer</a><a href="#download">Download</a><a href="https://github.com/eulercodes/loom">GitHub</a></div>
 </div></nav>
 
 <header class="hero" id="top"><div class="wrap">
   <div>
     <div class="kicker">Open source · Qt 6 · Linux, Windows, macOS</div>
     <h1>Weave ML pipelines from <span>bricks.</span></h1>
-    <p class="lead">Loom scans any Python package in its own virtual environment, turns the classes and functions into searchable bricks, and lets you snap them into a model. Run it and watch the data flow, live.</p>
+    <p class="lead">Loom scans any Python package in its own virtual environment, turns the classes and functions into searchable bricks, and lets you weave them into a model. Run it, time every step, and watch the data flow, live.</p>
     <div class="cta">
       <a class="btn primary" href="#download">Download Loom</a>
       <a class="btn" href="#viewer">Try the web viewer</a>
@@ -128,7 +131,20 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between}
     <div class="card"><h3>Leakage detection</h3><p>Flags scalers and encoders fitted before the split, models scored on the training half, and pipelines with no holdout at all.</p></div>
     <div class="card"><h3>Bottleneck hunting</h3><p>Combines measured time and memory per brick with the graph structure, so suggestions point at the real cost.</p></div>
     <div class="card"><h3>Bring your own LLM</h3><p>Works with any OpenAI-compatible endpoint: Ollama or LM Studio locally, or a hosted API. Only brick names, parameters, shapes and timings are sent, never your data.</p></div>
+    <div class="card"><h3>Time every step</h3><p>A timeline lists each brick in execution order with its time, a running total, its share, and how the data changed: shape, mean, spread and range. Compute time and wall-clock time are shown separately.</p></div>
+    <div class="card"><h3>Your code becomes bricks</h3><p>Write a loss, an activation, a layer or a transformer in the Code panel. Loom reads it (without running it) and adds it to the library as a brick, parameters and all.</p></div>
+    <div class="card"><h3>Build, train, inspect</h3><p>Assemble a <code>torch</code> model from layer bricks, train it with a live loss curve, or open an <code>.onnx</code> file and see every operator with real kernel timings and activation statistics.</p></div>
     <div class="card"><h3>Export to plain Python</h3><p>One click turns the canvas into a readable script. Pipelines save as small JSON files you can diff, review and share.</p></div>
+  </div>
+</div></section>
+
+<section id="tour"><div class="wrap">
+  <h2>A tour</h2>
+  <p class="sub">Real screenshots of real runs, taken with <code>loom --screenshot</code>.</p>
+  <div class="grid">
+    <figure class="card"><img src="assets/screenshot-training.png" alt="Training run with a live curve in the Inspector" loading="lazy" width="1900" height="1050" style="width:100%;height:auto;border-radius:8px"><figcaption><h3>Training, live</h3><p>Loss and accuracy per epoch on the brick that trains.</p></figcaption></figure>
+    <figure class="card"><img src="assets/screenshot-onnx.png" alt="An ONNX model with per-operator timings" loading="lazy" width="1900" height="1050" style="width:100%;height:auto;border-radius:8px"><figcaption><h3>Open an ONNX model</h3><p>Every operator, real kernel times, and how the values change.</p></figcaption></figure>
+    <figure class="card"><img src="assets/screenshot-code.png" alt="The Code panel with custom bricks in the library" loading="lazy" width="1900" height="1050" style="width:100%;height:auto;border-radius:8px"><figcaption><h3>Code to bricks</h3><p>Your functions and classes appear in the library.</p></figcaption></figure>
   </div>
 </div></section>
 
@@ -137,8 +153,11 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between}
   <p class="sub">Open a pipeline saved by Loom and replay its recorded run in your browser. The leakage check below is the same logic the desktop app uses. Nothing is uploaded.</p>
   <div class="vbar">
     <select id="example" aria-label="Example pipeline">
-      <option value="examples/leaky_pipeline.loom.json">Example: scaler before the split (leaky)</option>
-      <option value="examples/clean_pipeline.loom.json">Example: scaler after the split (clean)</option>
+      <option value="examples/leaky_pipeline.loom.json">Scaler before the split (leaky)</option>
+      <option value="examples/clean_pipeline.loom.json">Scaler after the split (clean)</option>
+      <option value="examples/custom_code_pipeline.loom.json">Your own code as bricks</option>
+      <option value="examples/training_pipeline.loom.json">Training with a live curve</option>
+      <option value="examples/tiny_cnn.loom.json">ONNX model, per-operator timings</option>
     </select>
     <label class="btn" for="file">Open a file…</label><input id="file" type="file" accept=".json,application/json" hidden>
     <button class="btn primary" id="play" disabled>▶ Replay</button>
@@ -150,7 +169,7 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between}
   <div id="status" role="status" aria-live="polite">Loading…</div>
   <div class="vgrid" style="margin-top:10px">
     <svg id="stage" role="img" aria-label="Pipeline graph. Drag to pan, scroll to zoom."></svg>
-    <aside class="panel"><h3>Findings</h3><div id="findings"></div></aside>
+    <aside class="panel"><h3>Findings</h3><div id="findings"></div><div id="training"></div><details id="code" hidden><summary>Custom code</summary><pre></pre></details></aside>
   </div>
 </div></section>
 

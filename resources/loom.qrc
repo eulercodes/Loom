@@ -4,7 +4,13 @@
     <file alias="icons/logo.png">icons/logo.png</file>
     <file alias="python/introspect.py">python/introspect.py</file>
     <file alias="python/runner.py">python/runner.py</file>
+    <file alias="python/introspect_code.py">python/introspect_code.py</file>
+    <file alias="python/inspect_model.py">python/inspect_model.py</file>
     <file alias="examples/clean_pipeline.loom.json">../examples/clean_pipeline.loom.json</file>
     <file alias="examples/leaky_pipeline.loom.json">../examples/leaky_pipeline.loom.json</file>
+    <file alias="examples/custom_code_pipeline.loom.json">../examples/custom_code_pipeline.loom.json</file>
+    <file alias="examples/training_pipeline.loom.json">../examples/training_pipeline.loom.json</file>
+    <file alias="examples/tiny_cnn.loom.json">../examples/tiny_cnn.loom.json</file>
+    <file alias="examples/tiny_cnn.onnx">../examples/tiny_cnn.onnx</file>
   </qresource>
 </RCC>

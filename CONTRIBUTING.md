@@ -21,7 +21,9 @@ python -m venv .venv && .venv/bin/pip install scikit-learn
 .venv/bin/python resources/python/introspect.py sklearn --out /tmp/sk.json
 .venv/bin/python resources/python/runner.py examples/clean_pipeline.loom.json
 node docs/viewer.test.js
+.venv/bin/pip install numpy onnx onnxruntime && .venv/bin/python -m unittest discover -s tests/python -v
 ```
+Torch tests (`tests/python/test_torch.py`) skip themselves unless torch is installed; CI runs them on the CPU wheel.
 `loom --screenshot out.png --size 1900x1000 pipeline.json` runs a pipeline headless (`QT_QPA_PLATFORM=offscreen`) and saves a PNG, handy for docs.
 
 ## Layout

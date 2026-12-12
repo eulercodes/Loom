@@ -5,6 +5,11 @@
 
 namespace loom {
 
+struct CodeError {
+    int line = 1;
+    QString message;
+};
+
 // Runs resources/python/introspect.py inside the venv and parses the result.
 class Introspector : public QObject {
     Q_OBJECT
@@ -16,14 +21,21 @@ public:
 
 public slots:
     void scan(const QString &python, const QString &module);
+    void scanCode(const QString &python, const QString &code);      // AST only; never executes the code
+    void inspectModel(const QString &python, const QString &modelPath);
 
 signals:
     void scanned(const QString &package, const QVector<loom::BrickSpec> &bricks,
                  const QString &version, const QStringList &errors);
     void failed(const QString &message);
+    void codeParsed(const QVector<loom::BrickSpec> &bricks, const QVector<loom::CodeError> &errors);
+    void modelGraph(const QJsonObject &graph);
+    void modelFailed(const QString &message);
 
 private:
     QProcess *m_proc = nullptr;
+    QProcess *m_codeProc = nullptr;
+    QProcess *m_modelProc = nullptr;
     QString m_outFile;
     QString m_module;
 };

@@ -12,6 +12,7 @@ struct Node {
     QString title;
     QPointF pos;
     QMap<QString, QString> params;   // only values the user set; Python literals
+    QJsonObject info;                // read-only facts: ONNX weights, parameter counts, output shapes
 };
 
 struct Edge {
@@ -44,6 +45,10 @@ public:
     QVector<int> topoOrder(bool *ok = nullptr) const;
     bool reaches(int from, int to) const;        // is `to` downstream of `from`?
     void clear();
+
+    QString customCode;              // user's own functions/classes, run as module `loom_custom`
+    QJsonObject meta;                // {"model": {...}} when this graph is a model view (ONNX)
+    bool isModelView() const { return meta.contains("model"); }
 
     QJsonObject toJson() const;
     static Graph fromJson(const QJsonObject &o);

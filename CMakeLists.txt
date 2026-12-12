@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Loom VERSION 0.1.0 DESCRIPTION "Weave machine learning pipelines from any Python package" LANGUAGES CXX)
+project(Loom VERSION 0.2.0 DESCRIPTION "Weave machine learning pipelines from any Python package" LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -37,6 +37,8 @@ set(LOOM_SOURCES
   src/ui/Theme.cpp
   src/ui/Canvas.cpp
   src/ui/Panels.cpp
+  src/ui/DataWidgets.cpp
+  src/ui/CodePanel.cpp
   src/ui/SettingsDialog.cpp
   src/ui/MainWindow.cpp
 )

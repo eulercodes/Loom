@@ -7,6 +7,8 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QFileDialog>
+#include <QInputDialog>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -17,7 +19,7 @@
 #include <QUrl>
 
 #ifndef LOOM_VERSION
-#define LOOM_VERSION "0.1.0"
+#define LOOM_VERSION "0.2.0"
 #endif
 
 namespace loom {
@@ -49,10 +51,31 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     connect(&m_session, &RunSession::flow, this, [this](int s, int d) { Step st{Step::Flow}; st.a = s; st.b = d; enqueue(st); });
     connect(&m_session, &RunSession::nodeStarted, this, [this](int id) { Step st{Step::Start}; st.a = id; enqueue(st); });
     connect(&m_session, &RunSession::nodeDone, this, [this](int id, const NodeStats &s) {
-        m_stats[id] = s;
+        NodeStats ns = s;
+        if (m_stats.contains(id)) {                       // keep the training curve streamed before "done"
+            const NodeStats &old = m_stats[id];
+            ns.loss = old.loss;
+            ns.valLoss = old.valLoss;
+            ns.metric = old.metric;
+            ns.metricName = old.metricName;
+            ns.epochs = old.epochs;
+        }
+        m_stats[id] = ns;
         Step st{Step::Done};
         st.a = id;
-        st.stats = s;
+        st.stats = ns;
+        enqueue(st);
+    });
+    connect(&m_session, &RunSession::progress, this, [this](int id, const TrainPoint &p) {
+        NodeStats &ns = m_stats[id];
+        ns.loss << p.loss;
+        ns.valLoss << p.valLoss;
+        ns.metric << p.metric;
+        ns.metricName = p.metricName;
+        ns.epochs = p.epochs;
+        Step st{Step::Progress};
+        st.a = id;
+        st.pt = p;
         enqueue(st);
     });
     connect(&m_session, &RunSession::nodeFailed, this, [this](int id, const QString &msg) {
@@ -66,8 +89,32 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
         Step st{Step::End};
         st.ok = ok;
         st.total = total;
+        st.wall = m_wall.isValid() ? m_wall.nsecsElapsed() / 1e6 : 0;
         enqueue(st);
     });
+    connect(&m_introspector, &Introspector::codeParsed, this, &MainWindow::onCodeParsed);
+    connect(&m_introspector, &Introspector::modelGraph, this, [this](const QJsonObject &g) {
+        loadGraphObject(g, QString());
+        const QJsonObject mm = m_graph.meta["model"].toObject();
+        statusBar()->showMessage(QString("%1: %2 operators, %3 parameters. Press Run to trace it with real timings.")
+                                     .arg(QFileInfo(mm["path"].toString()).fileName()).arg(mm["ops"].toInt()).arg(formatCount(qint64(mm["params"].toDouble()))), 12000);
+        emit modelLoaded();
+    });
+    connect(&m_introspector, &Introspector::modelFailed, this, [this](const QString &msg) {
+        if (msg.contains("pip install") || msg.contains("No module named")) {
+            if (QMessageBox::question(this, "Open model", "Reading ONNX models needs onnx, onnxruntime and numpy in the Loom environment.\n\nInstall them now?") == QMessageBox::Yes) {
+                m_envPanel->appendLog("Installing ONNX support…\n");
+                m_venv.pipInstall({"onnx", "onnxruntime", "numpy"});
+            }
+        } else {
+            QMessageBox::warning(this, "Open model", msg);
+        }
+    });
+    m_clockTimer.setInterval(100);
+    connect(&m_clockTimer, &QTimer::timeout, this, &MainWindow::updateClock);
+    m_codeDebounce.setSingleShot(true);
+    m_codeDebounce.setInterval(700);
+    connect(&m_codeDebounce, &QTimer::timeout, this, &MainWindow::requestCodeParse);
     connect(&m_session, &RunSession::log, this, [this](const QString &l) { m_runLog->appendPlainText(l); });
 
     connect(&m_llm, &LlmClient::reply, this, [this](const QString &md) {
@@ -84,7 +131,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 
     QSettings s;
     restoreGeometry(s.value("ui/geometry").toByteArray());
-    restoreState(s.value("ui/state").toByteArray());
+    restoreState(s.value("ui/state").toByteArray(), 2);   // bump when docks change: an old layout would override the new one
     updateTitle();
     updateHint();
     statusBar()->showMessage(m_venv.exists() ? "Ready." : "Create an environment in the Environment tab to get started.");
@@ -122,14 +169,22 @@ void MainWindow::buildUi()
     auto *dEnv = dock("Environment", m_envPanel, Qt::LeftDockWidgetArea, "dockEnv");
     auto *dIns = dock("Inspector", m_inspector, Qt::RightDockWidgetArea, "dockInspector");
     auto *dInsights = dock("Insights", m_insights, Qt::RightDockWidgetArea, "dockInsights");
-    auto *dLog = dock("Run log", m_runLog, Qt::BottomDockWidgetArea, "dockLog");
+    m_timeline = new TimelinePanel;
+    m_code = new CodePanel;
+    m_dockTimeline = dock("Timeline", m_timeline, Qt::BottomDockWidgetArea, "dockTimeline");
+    m_dockCode = dock("Code", m_code, Qt::BottomDockWidgetArea, "dockCode");
+    m_dockLog = dock("Run log", m_runLog, Qt::BottomDockWidgetArea, "dockLog");
     m_dockInsights = dInsights;
+    m_dockInspector = dIns;
+    tabifyDockWidget(m_dockTimeline, m_dockCode);
+    tabifyDockWidget(m_dockCode, m_dockLog);
+    m_dockTimeline->raise();
     tabifyDockWidget(dLib, dEnv);
     tabifyDockWidget(dIns, dInsights);
     dLib->raise();
     dIns->raise();
     resizeDocks({dLib, dIns}, {340, 360}, Qt::Horizontal);
-    dLog->setMaximumHeight(160);
+    resizeDocks({m_dockTimeline}, {230}, Qt::Vertical);
 
     connect(m_libraryPanel, &LibraryPanel::addRequested, this, [this](const QString &id) {
         if (const BrickSpec *b = m_lib.find(id)) {
@@ -144,8 +199,15 @@ void MainWindow::buildUi()
     connect(m_scene, &CanvasScene::graphEdited, this, &MainWindow::afterGraphChange);
     connect(m_scene, &CanvasScene::nodeSelected, this, [this](int id) {
         m_selected = id;
-        m_inspector->show(&m_graph, id, m_stats.contains(id) ? &m_stats[id] : nullptr);
+        m_inspector->show(&m_graph, id, &m_shown);
     });
+    connect(m_timeline, &TimelinePanel::nodeActivated, this, [this](int id) { selectNode(id); });
+    connect(m_code, &CodePanel::codeEdited, this, [this](const QString &code) {
+        m_graph.customCode = code;
+        m_codeDebounce.start();
+        updateTitle();
+    });
+    connect(m_code, &CodePanel::updateRequested, this, &MainWindow::requestCodeParse);
     connect(m_inspector, &InspectorPanel::edited, this, [this] { updateTitle(); });
     connect(m_envPanel, &EnvPanel::scanRequested, this, &MainWindow::scan);
     connect(m_envPanel, &EnvPanel::environmentChanged, this, &MainWindow::onEnvChanged);
@@ -181,6 +243,7 @@ void MainWindow::buildActions()
         label[0] = label[0].toUpper();
         m_exampleMenu->addAction(label, this, [this, f] { loadFile(":/examples/" + f); });
     }
+    add(file, "Open &model (ONNX)…", [this] { openModel(); }, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O));
     QAction *aSave = add(file, "&Save", [this] { saveGraph(false); }, QKeySequence::Save);
     add(file, "Save &as…", [this] { saveGraph(true); }, QKeySequence::SaveAs);
     file->addSeparator();
@@ -193,7 +256,10 @@ void MainWindow::buildActions()
     m_actStop = add(runMenu, "&Stop", [this] { m_session.stop(); m_queue.clear(); m_player.stop(); m_actRun->setEnabled(true); m_actStop->setEnabled(false); },
                     QKeySequence(Qt::CTRL | Qt::Key_Period));
     m_actStop->setEnabled(false);
+    m_actReplay = add(runMenu, "Re&play last run", [this] { replay(); }, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R));
     add(runMenu, "&Check pipeline", [this] { analyze(); }, QKeySequence(Qt::CTRL | Qt::Key_K));
+    runMenu->addSeparator();
+    add(runMenu, "Model input &shape…", [this] { setModelShape(); });
 
     auto *view = menuBar()->addMenu("&View");
     add(view, "&Fit to window", [this] { m_view->fitAll(); }, QKeySequence(Qt::CTRL | Qt::Key_0));
@@ -209,6 +275,11 @@ void MainWindow::buildActions()
     tb->addSeparator();
     tb->addAction(m_actRun);
     tb->addAction(m_actStop);
+    tb->addAction(m_actReplay);
+    m_clock = new QLabel("  ⏱ –  ");
+    m_clock->setToolTip("Compute time (inside Python) and wall-clock time of the last run");
+    m_clock->setStyleSheet("font-family: monospace; color:#9AA4B6;");
+    tb->addWidget(m_clock);
     tb->addWidget(new QLabel("  Pace "));
     m_pace = new QComboBox;
     m_pace->addItem("Live", 0);
@@ -249,8 +320,13 @@ void MainWindow::newGraph()
         return;
     m_graph.clear();
     m_stats.clear();
+    m_shown.clear();
     m_path.clear();
     m_scene->rebuild();
+    m_code->setCode(QString());
+    m_lib.removePackage("custom");
+    m_timeline->clear();
+    m_clock->setText("  ⏱ –  ");
     afterGraphChange();
 }
 
@@ -273,13 +349,103 @@ void MainWindow::loadFile(const QString &path)
         QMessageBox::warning(this, "Open", "This is not a Loom graph file.");
         return;
     }
+    loadGraphObject(o, path.startsWith(':') ? QString() : path);
+}
+
+void MainWindow::loadGraphObject(const QJsonObject &o, const QString &path)
+{
+    m_session.stop();
+    m_queue.clear();
+    m_player.stop();
     m_graph = Graph::fromJson(o);
     m_stats.clear();
-    m_path = path.startsWith(':') ? QString() : path;
+    m_shown.clear();
+    for (const QString &k : o["run"].toObject().keys())            // a saved run: ready to replay
+        m_stats[k.toInt()] = NodeStats::fromJson(o["run"].toObject()[k].toObject());
+    m_path = path;
     m_scene->rebuild();
-    m_view->fitAll();
+    for (auto it = m_stats.begin(); it != m_stats.end(); ++it) {
+        m_shown[it.key()] = it.value();
+        if (NodeItem *n = m_scene->nodeItem(it.key())) {
+            n->setState(NodeItem::Done);
+            n->setStats(it.value());
+        }
+    }
+    applyHeat();
+    m_computeMs = 0;
+    m_wallMs = 0;
+    for (const NodeStats &st : std::as_const(m_stats))
+        m_computeMs += st.ms;
+    m_clock->setText(m_stats.isEmpty() ? "  ⏱ –  " : QString("  Σ %1 (recorded)  ").arg(formatMs(m_computeMs)));
+    m_code->setCode(m_graph.customCode);
+    requestCodeParse();
+    fitView();
     m_insights->setFindings(currentFindings());
+    refreshTimeline();
+    m_inspector->show(&m_graph, 0, &m_shown);
     afterGraphChange();
+}
+
+void MainWindow::openModel()
+{
+    if (!m_venv.exists()) {
+        QMessageBox::information(this, "Open model", "Create a Python environment first (Environment tab). ONNX support is installed into it on demand.");
+        return;
+    }
+    const QString p = QFileDialog::getOpenFileName(this, "Open model", QString(), "ONNX models (*.onnx)");
+    if (!p.isEmpty())
+        openModelFile(p);
+}
+
+void MainWindow::openModelFile(const QString &path)
+{
+    statusBar()->showMessage("Reading " + QFileInfo(path).fileName() + "…");
+    m_introspector.inspectModel(m_venv.python(), path);
+}
+
+void MainWindow::setModelShape()
+{
+    if (!m_graph.isModelView()) {
+        statusBar()->showMessage("Open a model first (File ▸ Open model).", 5000);
+        return;
+    }
+    bool ok = false;
+    const QString t = QInputDialog::getText(this, "Model input shape", "Comma-separated, e.g. 1,3,224,224. Empty uses the model's own shape (dynamic dimensions become 1).",
+                                            QLineEdit::Normal, m_graph.meta["shape"].toString(), &ok);
+    if (ok)
+        m_graph.meta["shape"] = t.trimmed();
+}
+
+void MainWindow::requestCodeParse()
+{
+    if (m_graph.customCode.trimmed().isEmpty()) {
+        m_lib.removePackage("custom");
+        m_code->showResult(0, {});
+        return;
+    }
+    const QString py = m_venv.exists() ? m_venv.python() : VenvManager::findBasePythons().value(0);
+    if (py.isEmpty()) {
+        m_code->showResult(0, {{1, "No Python found to read the code with."}});
+        return;
+    }
+    m_introspector.scanCode(py, m_graph.customCode);
+}
+
+void MainWindow::onCodeParsed(const QVector<BrickSpec> &bricks, const QVector<CodeError> &errors)
+{
+    m_code->showResult(bricks.size(), errors);
+    if (!errors.isEmpty())                       // keep the last good bricks while the code is mid-edit
+        return;
+    if (bricks.isEmpty())
+        m_lib.removePackage("custom");
+    else
+        m_lib.addPackage("custom", bricks, QString(), false);
+    for (Node &n : m_graph.nodes())              // refresh bricks already on the canvas (new parameters etc.)
+        if (n.brick.package == "custom")
+            if (const BrickSpec *b = m_lib.find(n.brick.id))
+                n.brick = *b;
+    if (m_selected)
+        m_inspector->show(&m_graph, m_selected, &m_shown);
 }
 
 bool MainWindow::saveGraph(bool saveAs)
@@ -299,8 +465,7 @@ bool MainWindow::saveGraph(bool saveAs)
     if (!m_stats.isEmpty()) {            // keep the last run so the web viewer can replay it
         QJsonObject run;
         for (auto it = m_stats.begin(); it != m_stats.end(); ++it)
-            run[QString::number(it.key())] = QJsonObject{{"ms", it->ms}, {"type", it->type}, {"shape", it->shape},
-                                                          {"bytes", double(it->bytes)}};
+            run[QString::number(it.key())] = it->toJson();
         doc["run"] = run;
     }
     f.write(QJsonDocument(doc).toJson());
@@ -362,13 +527,114 @@ void MainWindow::run()
         return;
     }
     m_stats.clear();
+    m_shown.clear();
     m_queue.clear();
     m_scene->resetVisuals();
     m_runLog->clear();
+    m_timeline->clear();
+    m_computeMs = m_wallMs = 0;
     m_actRun->setEnabled(false);
     m_actStop->setEnabled(true);
+    m_wall.start();
+    m_clockTimer.start();
     statusBar()->showMessage("Running…");
-    m_session.start(m_venv.python(), m_graph);
+    if (m_graph.isModelView()) {                      // trace the model with ONNX Runtime
+        QString mp = m_graph.meta["model"].toObject()["path"].toString();
+        if (QFileInfo(mp).isRelative() && !m_path.isEmpty())
+            mp = QFileInfo(m_path).dir().filePath(mp);
+        if (!QFileInfo::exists(mp) && QFile::exists(":/examples/" + QFileInfo(mp).fileName())) {   // bundled example
+            const QString tmp = QDir::tempPath() + "/loom-" + QFileInfo(mp).fileName();
+            QFile::remove(tmp);
+            QFile::copy(":/examples/" + QFileInfo(mp).fileName(), tmp);
+            mp = tmp;
+        }
+        if (!QFileInfo::exists(mp)) {
+            QMessageBox::information(this, "Run", "The model file was not found:\n" + mp + "\n\nOpen it with File ▸ Open model.");
+            m_actRun->setEnabled(true);
+            m_actStop->setEnabled(false);
+            m_clockTimer.stop();
+            return;
+        }
+        m_session.startTrace(m_venv.python(), mp, m_graph.meta["shape"].toString());
+    } else {
+        m_session.start(m_venv.python(), m_graph);
+    }
+}
+
+void MainWindow::replay()
+{
+    if (m_stats.isEmpty()) {
+        statusBar()->showMessage("Nothing to replay yet. Run the pipeline first, or open a saved one that contains a run.", 6000);
+        return;
+    }
+    m_queue.clear();
+    m_player.stop();
+    m_shown.clear();
+    m_scene->resetVisuals();
+    m_timeline->clear();
+    bool ok = true;
+    double sum = 0;
+    for (int id : m_graph.topoOrder(&ok)) {
+        if (!m_stats.contains(id))
+            continue;
+        for (const Edge &e : m_graph.inputsOf(id))
+            if (m_stats.contains(e.from)) {
+                Step f{Step::Flow};
+                f.a = e.from;
+                f.b = id;
+                enqueue(f);
+            }
+        Step st{Step::Start};
+        st.a = id;
+        enqueue(st);
+        Step d{Step::Done};
+        d.a = id;
+        d.stats = m_stats[id];
+        sum += d.stats.ms;
+        enqueue(d);
+    }
+    Step end{Step::End};
+    end.total = sum;
+    enqueue(end);
+}
+
+void MainWindow::updateClock()
+{
+    if (m_session.running() && m_wall.isValid())
+        m_clock->setText(QString("  ⏱ %1  ").arg(formatMs(m_wall.nsecsElapsed() / 1e6)));
+}
+
+void MainWindow::refreshTimeline() { m_timeline->refresh(m_graph, m_shown, m_computeMs, m_wallMs); }
+
+void MainWindow::applyHeat()
+{
+    double maxMs = 0;
+    for (const NodeStats &st : std::as_const(m_stats))
+        maxMs = qMax(maxMs, st.ms);
+    for (auto it = m_stats.begin(); it != m_stats.end(); ++it)
+        if (NodeItem *n = m_scene->nodeItem(it.key()))
+            n->setHeat(maxMs > 0 ? it.value().ms / maxMs : 0);
+}
+
+void MainWindow::showPanel(const QString &name)
+{
+    if (name == "data") {                                  // the Data tab of the Inspector
+        m_dockInspector->raise();
+        m_inspector->showTab(1);
+        return;
+    }
+    QDockWidget *d = name == "code" ? m_dockCode : name == "log" ? m_dockLog : name == "insights" ? m_dockInsights
+                   : name == "inspector" ? m_dockInspector : m_dockTimeline;
+    d->raise();
+}
+
+void MainWindow::selectNode(int id)
+{
+    m_scene->clearSelection();
+    if (NodeItem *n = m_scene->nodeItem(id)) {
+        n->setSelected(true);
+        m_view->centerOn(n);
+    }
 }
 
 void MainWindow::enqueue(const Step &s)
@@ -393,8 +659,8 @@ void MainWindow::drainSteps()
     }
     m_player.setInterval(m_pace->currentData().toInt() > 0 ? m_pace->currentData().toInt() : 1);
     applyStep(m_queue.dequeue());
-    while (!m_queue.isEmpty() && m_queue.head().type == Step::Flow)   // fan-in edges light up together
-        applyStep(m_queue.dequeue());
+    while (!m_queue.isEmpty() && (m_queue.head().type == Step::Flow || m_queue.head().type == Step::Progress))
+        applyStep(m_queue.dequeue());                                  // fan-in edges and epochs don't wait
 }
 
 void MainWindow::applyStep(const Step &s)
@@ -412,6 +678,7 @@ void MainWindow::applyStep(const Step &s)
         }
         break;
     case Step::Done:
+        m_shown[s.a] = s.stats;
         if (NodeItem *n = m_scene->nodeItem(s.a)) {
             n->setState(NodeItem::Done);
             n->setStats(s.stats);
@@ -420,8 +687,22 @@ void MainWindow::applyStep(const Step &s)
             if (EdgeItem *ei = m_scene->edgeItemById(e.id))
                 ei->setLabel(e.slot >= 0 ? QString() : (s.stats.shape.isEmpty() ? s.stats.type : s.stats.shape));
         if (s.a == m_selected)
-            m_inspector->show(&m_graph, s.a, &m_stats[s.a]);
+            m_inspector->show(&m_graph, s.a, &m_shown);
+        refreshTimeline();
         break;
+    case Step::Progress: {
+        NodeStats &sh = m_shown[s.a];
+        sh.loss << s.pt.loss;
+        sh.valLoss << s.pt.valLoss;
+        sh.metric << s.pt.metric;
+        sh.metricName = s.pt.metricName;
+        sh.epochs = s.pt.epochs;
+        if (NodeItem *n = m_scene->nodeItem(s.a))
+            n->setProgress(QString("epoch %1/%2 · loss %3").arg(s.pt.epoch).arg(s.pt.epochs).arg(s.pt.loss, 0, 'g', 3));
+        if (s.a == m_selected)
+            m_inspector->show(&m_graph, s.a, &m_shown);
+        break;
+    }
     case Step::Fail:
         if (NodeItem *n = m_scene->nodeItem(s.a))
             n->setState(NodeItem::Failed);
@@ -432,11 +713,13 @@ void MainWindow::applyStep(const Step &s)
         emit runFinished();
         m_actRun->setEnabled(true);
         m_actStop->setEnabled(false);
-        double maxMs = 0;
-        for (const NodeStats &st : std::as_const(m_stats)) maxMs = qMax(maxMs, st.ms);
-        for (auto it = m_stats.begin(); it != m_stats.end(); ++it)
-            if (NodeItem *n = m_scene->nodeItem(it.key()))
-                n->setHeat(maxMs > 0 ? it.value().ms / maxMs : 0);
+        m_clockTimer.stop();
+        m_computeMs = s.total;
+        m_wallMs = s.wall;
+        m_clock->setText(s.wall > 0 ? QString("  ⏱ compute %1 · wall %2  ").arg(formatMs(s.total), formatMs(s.wall))
+                                    : QString("  ⏱ %1 (replay)  ").arg(formatMs(s.total)));
+        applyHeat();
+        refreshTimeline();
         const auto findings = currentFindings();
         m_insights->setFindings(findings);
         for (const Finding &f : findings)
@@ -449,7 +732,8 @@ void MainWindow::applyStep(const Step &s)
                 for (int id : f.nodes)
                     if (NodeItem *n = m_scene->nodeItem(id)) n->setFlagged(true);
         if (s.ok)
-            statusBar()->showMessage(QString("Finished in %1 ms. Heat bars show each brick's share of the slowest one.").arg(s.total, 0, 'f', 0), 10000);
+            statusBar()->showMessage(QString("Finished: compute %1, wall clock %2. Heat bars show each brick's share of the slowest one.")
+                                         .arg(formatMs(s.total), s.wall > 0 ? formatMs(s.wall) : QString("–")), 10000);
         break;
     }
     }
@@ -491,7 +775,7 @@ void MainWindow::closeEvent(QCloseEvent *e)
     m_session.stop();
     QSettings s;
     s.setValue("ui/geometry", saveGeometry());
-    s.setValue("ui/state", saveState());
+    s.setValue("ui/state", saveState(2));
     QMainWindow::closeEvent(e);
 }
 

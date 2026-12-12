@@ -1,5 +1,7 @@
 #pragma once
 #include "Canvas.h"
+#include "CodePanel.h"
+#include "DataWidgets.h"
 #include "Panels.h"
 #include "core/Analyzer.h"
 #include "core/BrickLibrary.h"
@@ -8,6 +10,7 @@
 #include "core/RunSession.h"
 #include "core/VenvManager.h"
 #include <QDockWidget>
+#include <QElapsedTimer>
 #include <QMainWindow>
 #include <QQueue>
 
@@ -19,11 +22,16 @@ public:
     explicit MainWindow(QWidget *parent = nullptr);
 
     void loadFile(const QString &path);
+    void openModelFile(const QString &path);           // ONNX: graph first, then Run traces it
     void run();
+    void showPanel(const QString &name);               // timeline | code | data | insights | log
+    void selectNode(int id);
     void setPace(int ms) { m_pace->setCurrentIndex(ms == 0 ? 0 : (ms < 800 ? 1 : 2)); }
-    void fitView() { m_view->fitAll(); }
+    void fitView() { m_graph.nodes().size() > 12 ? m_view->showStart() : m_view->fitAll(); }
+    void replay();
 signals:
     void runFinished();
+    void modelLoaded();
 
 protected:
     void closeEvent(QCloseEvent *e) override;
@@ -31,20 +39,29 @@ protected:
 
 private:
     struct Step {
-        enum Type { Flow, Start, Done, Fail, End };
+        enum Type { Flow, Start, Done, Fail, Progress, End };
         explicit Step(Type t = Flow) : type(t) {}
         Type type;
         int a = 0, b = 0;
         NodeStats stats;
         QString msg;
         bool ok = true;
-        double total = 0;
+        double total = 0, wall = 0;
+        TrainPoint pt;
     };
 
     void buildUi();
     void buildActions();
     void newGraph();
     void openGraph();
+    void loadGraphObject(const QJsonObject &o, const QString &path);
+    void openModel();
+    void setModelShape();
+    void requestCodeParse();
+    void onCodeParsed(const QVector<BrickSpec> &bricks, const QVector<CodeError> &errors);
+    void refreshTimeline();
+    void updateClock();
+    void applyHeat();
     bool saveGraph(bool saveAs);
     void exportPython();
     void analyze();
@@ -66,7 +83,9 @@ private:
     Introspector m_introspector;
     RunSession m_session;
     LlmClient m_llm;
-    QMap<int, NodeStats> m_stats;
+    QMap<int, NodeStats> m_stats;    // everything the run produced (analysis, saving)
+    QMap<int, NodeStats> m_shown;    // what the screen has revealed so far (slow-motion replay)
+    double m_computeMs = 0, m_wallMs = 0;
 
     CanvasScene *m_scene = nullptr;
     CanvasView *m_view = nullptr;
@@ -75,10 +94,16 @@ private:
     InspectorPanel *m_inspector = nullptr;
     InsightsPanel *m_insights = nullptr;
     QPlainTextEdit *m_runLog = nullptr;
+    TimelinePanel *m_timeline = nullptr;
+    CodePanel *m_code = nullptr;
+    QDockWidget *m_dockInspector = nullptr, *m_dockTimeline = nullptr, *m_dockCode = nullptr, *m_dockLog = nullptr;
+    QLabel *m_clock = nullptr;
+    QElapsedTimer m_wall;
+    QTimer m_clockTimer, m_codeDebounce;
     QLabel *m_hint = nullptr;
     QDockWidget *m_dockInsights = nullptr;
     QComboBox *m_pace = nullptr;
-    QAction *m_actRun = nullptr, *m_actStop = nullptr;
+    QAction *m_actRun = nullptr, *m_actStop = nullptr, *m_actReplay = nullptr;
     QMenu *m_exampleMenu = nullptr;
 
     QString m_path;

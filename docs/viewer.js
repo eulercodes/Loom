@@ -75,12 +75,21 @@ function analyze(g) {
   return out;
 }
 
+/* Series for a training curve. Values may be null (unknown) or "nan"/"inf" strings (diverged). */
+function curveOf(train) {
+  const num = (v) => (typeof v === "number" && isFinite(v) ? v : null);
+  const loss = (train.loss || []).map(num), val = (train.val_loss || []).map(num), metric = (train.metric || []).map(num);
+  const hasLoss = loss.some((v) => v !== null);
+  return { main: hasLoss ? loss : metric, val, name: hasLoss ? "loss" : (train.metric_name || "metric"),
+           diverged: (train.loss || []).some((v) => v === "nan" || v === "inf") };
+}
+
 function edgePath(a, b) {
   const x1 = a.x + W, y1 = a.y + H / 2, x2 = b.x, y2 = b.y + H / 2, dx = Math.max(60, Math.abs(x2 - x1) / 2);
   return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
 }
 
-if (typeof module !== "undefined") module.exports = { topo, reaches, analyze, brickOf, edgePath };
+if (typeof module !== "undefined") module.exports = { topo, reaches, analyze, brickOf, edgePath, curveOf };
 
 /* ───────────── browser only ───────────── */
 if (typeof document !== "undefined") (() => {
@@ -112,7 +121,7 @@ if (typeof document !== "undefined") (() => {
     graph.edges.forEach((e, i) => {
       e._el = el("path", { d: edgePath(byId[e.from], byId[e.to]), class: "edge" }, eg);
       const into = graph.edges.filter((x) => x.to === e.to);
-      const tag = [into.length > 1 ? `arg ${into.indexOf(e) + 1}` : "", e.slot === "obj" ? "fitted" : Number.isInteger(e.slot) ? `[${e.slot}]` : ""].filter(Boolean).join(" ");
+      const tag = [into.length > 1 ? `arg ${into.indexOf(e) + 1}` : "", e.slot === "obj" ? "object" : Number.isInteger(e.slot) ? `[${e.slot}]` : ""].filter(Boolean).join(" ");
       if (tag) {
         const p = e._el.getPointAtLength(e._el.getTotalLength() * 0.5), t = el("g", { class: "tag" }, eg);
         const w = tag.length * 5.2 + 12;
@@ -133,7 +142,30 @@ if (typeof document !== "undefined") (() => {
       el("circle", { cx: W, cy: H / 2, r: 7, fill: "#3DD6C8" }, g);
       n._pg = pg;
     });
-    fit(); showFindings();
+    fit(); showFindings(); showExtras();
+  }
+
+  function showExtras() {
+    const code = $("#code");
+    code.hidden = !graph.custom_code;
+    if (graph.custom_code) code.querySelector("pre").textContent = graph.custom_code;
+    const box = $("#training");
+    box.replaceChildren();
+    Object.entries(graph.run || {}).forEach(([id, r]) => {
+      if (!r.train) return;
+      const c = curveOf(r.train), all = c.main.concat(c.val).filter((v) => v !== null);
+      if (!all.length) return;
+      const lo = Math.min(...all), hi = Math.max(...all), n = Math.max(c.main.length, c.val.length), W = 280, H = 90;
+      const pts = (series) => series.map((v, i) => (v === null ? null : `${(i / Math.max(1, n - 1)) * (W - 8) + 4},${H - 6 - ((v - lo) / (hi - lo || 1)) * (H - 14)}`)).filter(Boolean).join(" ");
+      const title = (graph.nodes.find((n) => n.id === +id) || {}).title || id, last = c.main.filter((v) => v !== null).pop();
+      const d = document.createElement("div");
+      d.className = "curve";
+      d.innerHTML = `<b></b><svg viewBox="0 0 ${W} ${H}" width="100%"><polyline fill="none" stroke="#4A90E8" stroke-width="2" points="${pts(c.main)}"/>` +
+        `<polyline fill="none" stroke="#F2B54A" stroke-width="2" points="${pts(c.val)}"/></svg><span></span>`;
+      d.children[0].textContent = `${title}: ${c.name} per epoch`;
+      d.children[2].textContent = `${n} epochs · last ${c.name} ${last === undefined ? "n/a" : last.toPrecision(3)}${c.diverged ? " · diverged" : ""}`;
+      box.appendChild(d);
+    });
   }
 
   function showFindings() {
@@ -188,6 +220,7 @@ if (typeof document !== "undefined") (() => {
       await sleep((280 + Math.min(900, Math.log1p(r ? r.ms : 20) * 110)) / speed());
       if (my !== token) return;
       n._el.classList.replace("running", "done");
+      if (r && r.stats) n._el.querySelector("title").textContent += `\nmean ${r.stats.mean.toPrecision(3)}  std ${r.stats.std.toPrecision(3)}  range [${r.stats.min.toPrecision(3)}, ${r.stats.max.toPrecision(3)}]` + (r.stats.nan ? `  NaN ${r.stats.nan}` : "");
       if (r) n._badge.textContent = `${r.shape || r.type}  ·  ${r.ms < 1000 ? r.ms.toFixed(r.ms < 10 ? 2 : 0) + " ms" : (r.ms / 1000).toFixed(2) + " s"}`;
     }
     graph.nodes.forEach((n) => { const r = run[n.id]; if (r) n._heat.setAttribute("width", Math.max(8, (W * r.ms) / maxMs)); });

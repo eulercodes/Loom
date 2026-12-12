@@ -1,0 +1,577 @@
+{
+ "format": "loom-graph",
+ "version": 1,
+ "nodes": [
+  {
+   "id": 1,
+   "target": "sklearn.datasets.load_iris",
+   "kind": "function",
+   "title": "load_iris",
+   "category": "Datasets",
+   "package": "sklearn",
+   "x": 0,
+   "y": 100,
+   "params": {
+    "return_X_y": "True"
+   },
+   "brick": {
+    "id": "sklearn.datasets.load_iris",
+    "package": "sklearn",
+    "module": "sklearn.datasets",
+    "name": "load_iris",
+    "kind": "function",
+    "category": "Datasets",
+    "doc": "Load and return the iris dataset (classification).",
+    "params": [
+     {
+      "name": "return_X_y",
+      "default": "False",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "as_frame",
+      "default": "False",
+      "annotation": "",
+      "required": false
+     }
+    ],
+    "caps": []
+   }
+  },
+  {
+   "id": 2,
+   "target": "sklearn.model_selection.train_test_split",
+   "kind": "function",
+   "title": "train_test_split",
+   "category": "Model Selection",
+   "package": "sklearn",
+   "x": 250,
+   "y": 100,
+   "params": {
+    "test_size": "0.3",
+    "random_state": "1"
+   },
+   "brick": {
+    "id": "sklearn.model_selection.train_test_split",
+    "package": "sklearn",
+    "module": "sklearn.model_selection",
+    "name": "train_test_split",
+    "kind": "function",
+    "category": "Model Selection",
+    "doc": "Split arrays or matrices into random train and test subsets.",
+    "params": [
+     {
+      "name": "test_size",
+      "default": "None",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "train_size",
+      "default": "None",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "random_state",
+      "default": "None",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "shuffle",
+      "default": "True",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "stratify",
+      "default": "None",
+      "annotation": "",
+      "required": false
+     }
+    ],
+    "caps": []
+   }
+  },
+  {
+   "id": 3,
+   "target": "loom_custom.ClipOutliers",
+   "kind": "class",
+   "title": "ClipOutliers",
+   "category": "Transformers",
+   "package": "custom",
+   "x": 500,
+   "y": 0,
+   "params": {
+    "k": "1.5"
+   },
+   "brick": {
+    "id": "loom_custom.ClipOutliers",
+    "package": "custom",
+    "module": "loom_custom",
+    "name": "ClipOutliers",
+    "kind": "class",
+    "category": "Transformers",
+    "doc": "Clips every column to mean \u00b1 k\u00b7std learned on the training data.",
+    "params": [
+     {
+      "name": "k",
+      "default": "2.0",
+      "annotation": "float",
+      "required": false
+     }
+    ],
+    "caps": [
+     "fit",
+     "fit_transform",
+     "transform"
+    ]
+   }
+  },
+  {
+   "id": 4,
+   "target": "loom.Transform",
+   "kind": "function",
+   "title": "Clip test with train limits",
+   "category": "Glue",
+   "package": "loom",
+   "x": 750,
+   "y": 200,
+   "params": {},
+   "brick": {
+    "id": "loom.Transform",
+    "package": "loom",
+    "module": "loom",
+    "name": "Transform",
+    "kind": "function",
+    "category": "Glue",
+    "doc": "Takes (fitted, X) and returns fitted.transform(X).",
+    "params": [],
+    "caps": []
+   }
+  },
+  {
+   "id": 5,
+   "target": "sklearn.linear_model.LogisticRegression",
+   "kind": "class",
+   "title": "LogisticRegression",
+   "category": "Models",
+   "package": "sklearn",
+   "x": 750,
+   "y": 0,
+   "params": {
+    "max_iter": "300"
+   },
+   "brick": {
+    "id": "sklearn.linear_model.LogisticRegression",
+    "package": "sklearn",
+    "module": "sklearn.linear_model",
+    "name": "LogisticRegression",
+    "kind": "class",
+    "category": "Models",
+    "doc": "Logistic Regression (aka logit, MaxEnt) classifier.",
+    "params": [
+     {
+      "name": "alpha",
+      "default": "1.0",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "C",
+      "default": "'deprecated'",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "l1_ratio",
+      "default": "0.0",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "dual",
+      "default": "'deprecated'",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "tol",
+      "default": "0.0001",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "fit_intercept",
+      "default": "True",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "intercept_scaling",
+      "default": "'deprecated'",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "class_weight",
+      "default": "None",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "random_state",
+      "default": "None",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "solver",
+      "default": "'auto'",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "max_iter",
+      "default": "100",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "verbose",
+      "default": "0",
+      "annotation": "",
+      "required": false
+     },
+     {
+      "name": "warm_start",
+      "default": "False",
+      "annotation": "",
+      "required": false
+     }
+    ],
+    "caps": [
+     "fit",
+     "predict",
+     "predict_proba",
+     "score"
+    ]
+   }
+  },
+  {
+   "id": 6,
+   "target": "loom.Predict",
+   "kind": "function",
+   "title": "Predict",
+   "category": "Glue",
+   "package": "loom",
+   "x": 1000,
+   "y": 100,
+   "params": {},
+   "brick": {
+    "id": "loom.Predict",
+    "package": "loom",
+    "module": "loom",
+    "name": "Predict",
+    "kind": "function",
+    "category": "Glue",
+    "doc": "Takes (model, X) and returns model.predict(X).",
+    "params": [],
+    "caps": []
+   }
+  },
+  {
+   "id": 7,
+   "target": "loom_custom.balanced_error",
+   "kind": "function",
+   "title": "balanced_error",
+   "category": "Metrics",
+   "package": "custom",
+   "x": 1250,
+   "y": 100,
+   "params": {},
+   "brick": {
+    "id": "loom_custom.balanced_error",
+    "package": "custom",
+    "module": "loom_custom",
+    "name": "balanced_error",
+    "kind": "function",
+    "category": "Metrics",
+    "doc": "Mean of the per-class error rates.",
+    "params": [
+     {
+      "name": "y_true",
+      "default": "",
+      "annotation": "",
+      "required": true
+     },
+     {
+      "name": "y_pred",
+      "default": "",
+      "annotation": "",
+      "required": true
+     }
+    ],
+    "caps": []
+   }
+  }
+ ],
+ "edges": [
+  {
+   "from": 1,
+   "to": 2,
+   "slot": 0
+  },
+  {
+   "from": 1,
+   "to": 2,
+   "slot": 1
+  },
+  {
+   "from": 2,
+   "to": 3,
+   "slot": 0
+  },
+  {
+   "from": 3,
+   "to": 4,
+   "slot": "obj"
+  },
+  {
+   "from": 2,
+   "to": 4,
+   "slot": 1
+  },
+  {
+   "from": 3,
+   "to": 5,
+   "slot": null
+  },
+  {
+   "from": 2,
+   "to": 5,
+   "slot": 2
+  },
+  {
+   "from": 5,
+   "to": 6,
+   "slot": null
+  },
+  {
+   "from": 4,
+   "to": 6,
+   "slot": null
+  },
+  {
+   "from": 2,
+   "to": 7,
+   "slot": 3
+  },
+  {
+   "from": 6,
+   "to": 7,
+   "slot": null
+  }
+ ],
+ "custom_code": "import numpy as np\n\n\nclass ClipOutliers:\n    \"\"\"Clips every column to mean \u00b1 k\u00b7std learned on the training data.\"\"\"\n\n    def __init__(self, k: float = 2.0):\n        self.k = k\n\n    def fit(self, X, y=None):\n        X = np.asarray(X, dtype=float)\n        self.mean_, self.std_ = X.mean(0), X.std(0)\n        return self\n\n    def transform(self, X):\n        return np.clip(np.asarray(X, dtype=float), self.mean_ - self.k * self.std_, self.mean_ + self.k * self.std_)\n\n    def fit_transform(self, X, y=None):\n        return self.fit(X).transform(X)\n\n\n# loom: category=Metrics\ndef balanced_error(y_true, y_pred):\n    \"\"\"Mean of the per-class error rates.\"\"\"\n    y_true, y_pred = np.asarray(y_true), np.asarray(y_pred)\n    return float(np.mean([np.mean(y_pred[y_true == c] != c) for c in np.unique(y_true)]))\n",
+ "run": {
+  "1": {
+   "ms": 707.228,
+   "type": "tuple",
+   "shape": "len 2",
+   "dtype": "",
+   "bytes": -1,
+   "preview": "(array([[5.1, 3.5, 1.4, 0.2],\n       [4.9, 3. , 1.4, 0.2],\n       [4.7, 3.2, 1.3, 0.2],\n       [4.6, 3.1, 1.5, 0.2],\n       [5. , 3.6, 1.4, 0.2],\n       [5.4, 3.9, 1.7, 0.4],\n       [4.6, 3.4, 1.4, 0.3],\n       [5. , 3.4, 1.5, 0.2],\n       [4.4, 2.9, 1.4, 0.2],\n       [4.9, 3.1, 1.5, 0.1],\n       [5"
+  },
+  "2": {
+   "ms": 19.661,
+   "type": "list",
+   "shape": "len 4",
+   "dtype": "",
+   "bytes": -1,
+   "preview": "[array([[7.7, 2.6, 6.9, 2.3],\n       [5.7, 3.8, 1.7, 0.3],\n       [5. , 3.6, 1.4, 0.2],\n       [4.8, 3. , 1.4, 0.3],\n       [5.2, 2.7, 3.9, 1.4],\n       [5.1, 3.4, 1.5, 0.2],\n       [5.5, 3.5, 1.3, 0.2],\n       [7.7, 3.8, 6.7, 2.2],\n       [6.9, 3.1, 5.4, 2.1],\n       [7.3, 2.9, 6.3, 1.8],\n       [6"
+  },
+  "3": {
+   "ms": 0.158,
+   "type": "ndarray",
+   "shape": "(105, 4)",
+   "dtype": "float64",
+   "bytes": 3360,
+   "preview": "[[7.0608 2.6    6.4083 2.3   ]\n [5.7    3.6634 1.7    0.3   ]\n [5.     3.6    1.4    0.2   ]\n [4.8    3.     1.4    0.3   ]\n [5.2    2.7    3.9    1.4   ]\n [5.1    3.4    1.5    0.2   ]]",
+   "stats": {
+    "min": 0.1,
+    "max": 7.060782070213339,
+    "mean": 3.4300007554171175,
+    "std": 1.9488227599197634,
+    "nan": 0,
+    "inf": 0,
+    "zero_frac": 0.0,
+    "hist": [
+     31,
+     5,
+     0,
+     12,
+     45,
+     22,
+     13,
+     22,
+     15,
+     34,
+     17,
+     23,
+     14,
+     7,
+     7,
+     16,
+     29,
+     18,
+     17,
+     19,
+     11,
+     20,
+     10,
+     13
+    ]
+   }
+  },
+  "4": {
+   "ms": 0.088,
+   "type": "ndarray",
+   "shape": "(45, 4)",
+   "dtype": "float64",
+   "bytes": 1440,
+   "preview": "[[5.8    3.6634 1.2    0.2   ]\n [5.1    2.5    3.     1.1   ]\n [6.6    3.     4.4    1.4   ]\n [5.4    3.6634 1.3    0.4   ]\n [7.0608 3.6634 6.4    2.    ]\n [6.3    3.3    4.7    1.6   ]]",
+   "stats": {
+    "min": 0.2,
+    "max": 7.060782070213339,
+    "mean": 3.5009702807487035,
+    "std": 1.9594571951323838,
+    "nan": 0,
+    "inf": 0,
+    "zero_frac": 0.0,
+    "hist": [
+     14,
+     0,
+     0,
+     14,
+     16,
+     7,
+     4,
+     6,
+     7,
+     17,
+     8,
+     4,
+     9,
+     4,
+     2,
+     11,
+     5,
+     8,
+     13,
+     7,
+     6,
+     6,
+     5,
+     7
+    ]
+   }
+  },
+  "5": {
+   "ms": 39.004,
+   "type": "LogisticRegression",
+   "shape": "",
+   "dtype": "",
+   "bytes": -1,
+   "preview": "LogisticRegression(max_iter=300)"
+  },
+  "6": {
+   "ms": 0.326,
+   "type": "ndarray",
+   "shape": "(45)",
+   "dtype": "int64",
+   "bytes": 360,
+   "preview": "[0 1 1 0 2 1]",
+   "stats": {
+    "min": 0.0,
+    "max": 2.0,
+    "mean": 1.0,
+    "std": 0.7888106377466155,
+    "nan": 0,
+    "inf": 0,
+    "zero_frac": 0.3111111111111111,
+    "hist": [
+     14,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     17,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     14
+    ]
+   }
+  },
+  "7": {
+   "ms": 0.091,
+   "type": "float",
+   "shape": "",
+   "dtype": "",
+   "bytes": -1,
+   "preview": "",
+   "stats": {
+    "min": 0.018518518518518517,
+    "max": 0.018518518518518517,
+    "mean": 0.018518518518518517,
+    "std": 0.0,
+    "nan": 0,
+    "inf": 0,
+    "zero_frac": 0.0,
+    "hist": [
+     1,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   }
+  }
+ }
+}

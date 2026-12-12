@@ -4,6 +4,7 @@
 #include "core/LlmClient.h"
 #include "core/VenvManager.h"
 #include "core/Resources.h"
+#include <cmath>
 #include "core/Introspector.h"
 #include <QTemporaryDir>
 #include <QSettings>
@@ -259,6 +260,155 @@ private slots:
         QCOMPARE(VenvManager::importNameFor("scikit-learn"), QString("sklearn"));
         QCOMPARE(VenvManager::importNameFor("Pillow>=10"), QString("PIL"));
         QCOMPARE(VenvManager::importNameFor("my-pkg[extra]"), QString("my_pkg"));
+    }
+
+    // ───────────── 0.2: stats, training, custom code, models ─────────────
+    void nodeStatsRoundTripKeepsValuesAndCurves()
+    {
+        NodeStats s;
+        s.done = true; s.ms = 12.5; s.type = "ndarray"; s.shape = "(150, 4)"; s.dtype = "float64"; s.bytes = 4800; s.params = 97;
+        s.hasValues = true; s.min = -2; s.max = 3; s.mean = 0.5; s.stdev = 1.25; s.zeroFrac = 0.1; s.nan = 2;
+        s.hist = {1, 5, 9, 5, 1};
+        s.loss = {1.0, 0.5, qInf()}; s.valLoss = {qQNaN(), 0.6, 0.7}; s.metric = {0.1, 0.2, 0.3};
+        s.metricName = "accuracy"; s.epochs = 3; s.preview = "[[1 2]]";
+        const NodeStats r = NodeStats::fromJson(QJsonDocument::fromJson(QJsonDocument(s.toJson()).toJson()).object());
+        QCOMPARE(r.shape, s.shape);
+        QCOMPARE(r.params, qint64(97));
+        QCOMPARE(r.hist, s.hist);
+        QCOMPARE(r.nan, qint64(2));
+        QVERIFY(qFuzzyCompare(r.stdev, 1.25));
+        QCOMPARE(r.loss.size(), 3);
+        QVERIFY(std::isinf(r.loss[2]));            // diverged survives as inf
+        QVERIFY(std::isnan(r.valLoss[0]));         // unknown stays unknown
+        QCOMPARE(r.metricName, QString("accuracy"));
+        QCOMPARE(r.preview, s.preview);
+    }
+
+    void statsFromRunnerSummary()
+    {
+        const QJsonObject sm = QJsonDocument::fromJson(
+            R"({"type":"ndarray","shape":[112,4],"dtype":"float64","bytes":3584,"params":0,
+                "stats":{"min":-2.4,"max":3.1,"mean":0.0,"std":1.0,"nan":0,"inf":0,"zero_frac":0.0,"hist":[1,2,3]},
+                "preview":"[[0.1]]"})").object();
+        const NodeStats s = NodeStats::fromSummary(1.5, sm);
+        QCOMPARE(s.shape, QString("(112, 4)"));
+        QVERIFY(s.hasValues);
+        QCOMPARE(s.hist.size(), 3);
+        QCOMPARE(NodeStats::fromSummary(1, QJsonDocument::fromJson(R"({"type":"list","len":4,"items":["a","b"]})").object()).shape,
+                 QString("len 4"));
+    }
+
+    void graphKeepsCustomCodeModelMetaAndNodeInfo()
+    {
+        Graph g;
+        BrickSpec b = brick("onnx::Conv", "Layers", "op", {});
+        const int id = g.addNode(b, {});
+        g.node(id)->info = QJsonObject{{"params", 112}};
+        g.customCode = "def f(x):\n    return x\n";
+        g.meta = QJsonObject{{"model", QJsonObject{{"path", "m.onnx"}}}};
+        const Graph r = Graph::fromJson(QJsonDocument::fromJson(QJsonDocument(g.toJson()).toJson()).object());
+        QCOMPARE(r.customCode, g.customCode);
+        QVERIFY(r.isModelView());
+        QCOMPARE(r.nodes().first().info["params"].toInt(), 112);
+        QVERIFY(r.toPython().contains("model view"));
+    }
+
+    void pythonExportEmbedsCustomCodeAndSkipsItsImport()
+    {
+        Graph g = loadExample("custom_code_pipeline.loom.json");
+        QVERIFY(!g.customCode.isEmpty());
+        const QString py = g.toPython();
+        QVERIFY(py.contains("class ClipOutliers"));
+        QVERIFY(py.contains("ClipOutliers(k=1.5)"));
+        QVERIFY(!py.contains("from loom_custom"));        // defined in the script itself
+        QVERIFY(py.contains("balanced_error("));
+    }
+
+    void trainingBricksExportAsExplicitPlaceholders()
+    {
+        const QString py = loadExample("training_pipeline.loom.json").toPython();
+        QVERIFY(py.contains("not exported yet"));
+    }
+
+    void customBricksAreAnalyzedLikeAnyOther()
+    {
+        // the custom ClipOutliers is a "Transformers" brick: scaling before the split is still leakage
+        Graph g = loadExample("custom_code_pipeline.loom.json");
+        QVERIFY(!g.nodes().isEmpty());
+        for (const Finding &f : Analyzer::analyze(g, {}))
+            QVERIFY2(f.severity != Finding::High, qPrintable(f.title));      // the example fits after the split
+    }
+
+    void analyzerFlagsNanAndDeadActivations()
+    {
+        Graph g = loadExample("clean_pipeline.loom.json");
+        QMap<int, NodeStats> st;
+        for (const Node &n : g.nodes()) { st[n.id].done = true; st[n.id].ms = 1; }
+        st[3].nan = 5;
+        BrickSpec relu = brick("torch.nn.ReLU", "Activations", "class", {"__call__"});
+        const int r = g.addNode(relu, {});
+        st[r].done = true; st[r].hasValues = true; st[r].zeroFrac = 0.97; st[r].stdev = 0.3;
+        QStringList titles;
+        for (const Finding &f : Analyzer::analyze(g, st))
+            titles << f.kind + ":" + f.title;
+        QVERIFY2(titles.join("|").contains("numerics:") && titles.join("|").contains("NaN or Inf"), qPrintable(titles.join("|")));
+        QVERIFY2(titles.join("|").contains("97% zeros"), qPrintable(titles.join("|")));
+    }
+
+    void analyzerReadsTrainingCurves()
+    {
+        Graph g;
+        const int t = g.addNode(brick("loom.Train", "Training", "function", {}), {});
+        auto kinds = [&](const NodeStats &s) {
+            QMap<int, NodeStats> m; m[t] = s; m[t].done = true;
+            QStringList out;
+            for (const Finding &f : Analyzer::analyze(g, m))
+                if (f.kind == "training") out << f.title;
+            return out.join("|");
+        };
+        NodeStats ok; ok.loss = {1, .8, .6, .5, .4, .3, .2}; QCOMPARE(kinds(ok), QString());
+        NodeStats flat; flat.loss = {1, 1, .99, .98, .99, .98}; QVERIFY(kinds(flat).contains("barely moved"));
+        NodeStats over; over.loss = {1, .8, .6, .5, .4, .3, .2, .1};
+        over.valLoss = {1, .8, .6, .55, .7, .9, 1.1, 1.3}; QVERIFY(kinds(over).contains("overfitting"));
+        NodeStats div; div.loss = {1, .5, qInf()}; QVERIFY(kinds(div).contains("NaN or Inf"));
+        NodeStats unknown; unknown.loss = {qQNaN(), qQNaN(), qQNaN(), qQNaN(), qQNaN(), qQNaN()};
+        unknown.metric = {.5, .6, .7, .8, .8, .9}; QCOMPARE(kinds(unknown), QString());   // estimators with no loss are not "diverged"
+    }
+
+    void promptIncludesValueStatsAndTrainingSummary()
+    {
+        Graph g = loadExample("training_pipeline.loom.json");
+        QMap<int, NodeStats> st;
+        st[3].done = true; st[3].ms = 100; st[3].type = "SGDClassifier"; st[3].params = 97;
+        st[3].loss = {1.0, 0.4}; st[3].valLoss = {1.1, 0.5}; st[3].metric = {0.5, 0.9}; st[3].metricName = "accuracy";
+        st[1].done = true; st[1].hasValues = true; st[1].mean = 1.5; st[1].stdev = 2; st[1].min = -1; st[1].max = 9; st[1].nan = 3;
+        BrickLibrary lib;
+        const QString p = LlmClient::buildPrompt(g, Analyzer::analyze(g, st), st, lib);
+        QVERIFY(p.contains("training 2 epochs, loss 1 -> 0.4"));
+        QVERIFY(p.contains("val_loss 1.1 -> 0.5 (best 0.5)"));
+        QVERIFY(p.contains("accuracy 0.9"));
+        QVERIFY(p.contains("97 parameters"));
+        QVERIFY(p.contains("mean=1.5 std=2 range=[-1, 9]"));
+        QVERIFY(p.contains("NaN=3"));
+    }
+
+    void builtinBricksIncludeTheTrainingFamily()
+    {
+        BrickLibrary lib;
+        for (const char *id : {"loom.ModelInput", "loom.Model", "loom.Train", "loom.Predict"})
+            QVERIFY2(lib.find(id), id);
+        QCOMPARE(lib.find("loom.Train")->category, QString("Training"));
+        QVERIFY(lib.find("loom.Train")->params.size() >= 6);
+    }
+
+    void customPackageIsNotPersistedToTheCache()
+    {
+        QTemporaryDir tmp;
+        BrickLibrary lib;
+        lib.setCacheDir(tmp.path() + "/.loom");
+        lib.addPackage("custom", {brick("loom_custom.f", "Custom", "function", {})}, "", false);
+        QVERIFY(lib.find("loom_custom.f"));
+        QVERIFY(!QFile::exists(tmp.path() + "/.loom/custom.json"));
     }
 
     void pythonExportMentionsEveryBrick()

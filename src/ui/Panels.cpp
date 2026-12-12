@@ -1,8 +1,11 @@
 #include "Panels.h"
+#include "DataWidgets.h"
 #include "Theme.h"
 #include <QDrag>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QHeaderView>
+#include <QJsonArray>
 #include <QHBoxLayout>
 #include <QMimeData>
 #include <QScrollArea>
@@ -254,39 +257,88 @@ InspectorPanel::InspectorPanel(QWidget *parent) : QWidget(parent)
     m_doc = new QLabel;
     m_doc->setWordWrap(true);
     m_doc->setStyleSheet("color:#9AA4B6");
-    m_stats = new QLabel;
-    m_stats->setWordWrap(true);
+    m_tabs = new QTabWidget;
+
     m_form = new QWidget;
     m_formLayout = new QVBoxLayout(m_form);
-    m_formLayout->setContentsMargins(0, 0, 0, 0);
+    m_formLayout->setContentsMargins(0, 6, 0, 0);
     auto *scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidget(m_form);
+    m_tabs->addTab(scroll, "Parameters");
+
+    auto *data = new QWidget;
+    auto *dl = new QVBoxLayout(data);
+    dl->setContentsMargins(0, 8, 0, 0);
+    m_summary = new QLabel;
+    m_summary->setWordWrap(true);
+    m_hist = new HistogramWidget;
+    m_curve = new CurveWidget;
+    m_changes = new QLabel;
+    m_changes->setWordWrap(true);
+    m_changes->setTextFormat(Qt::RichText);
+    m_preview = new QPlainTextEdit;
+    m_preview->setReadOnly(true);
+    m_preview->setMaximumHeight(110);
+    m_preview->setStyleSheet("font-family: monospace; font-size: 10px;");
+    m_preview->setLineWrapMode(QPlainTextEdit::NoWrap);
+    dl->addWidget(m_summary);
+    dl->addWidget(m_hist);
+    dl->addWidget(m_curve);
+    dl->addWidget(m_changes);
+    dl->addWidget(m_preview);
+    dl->addStretch();
+    auto *dscroll = new QScrollArea;
+    dscroll->setWidgetResizable(true);
+    dscroll->setFrameShape(QFrame::NoFrame);
+    dscroll->setWidget(data);
+    m_tabs->addTab(dscroll, "Data");
+
+    m_weights = new QTableWidget(0, 7);
+    m_weights->setHorizontalHeaderLabels({"Tensor", "Shape", "Count", "Mean", "Std", "Min / Max", "Zeros"});
+    m_weights->verticalHeader()->hide();
+    m_weights->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_weights->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    m_weights->horizontalHeader()->setStretchLastSection(true);
+    m_tabs->addTab(m_weights, "Weights");
+
     l->addWidget(m_title);
     l->addWidget(m_doc);
-    l->addWidget(m_stats);
-    l->addWidget(scroll, 1);
+    l->addWidget(m_tabs, 1);
 }
 
-void InspectorPanel::show(Graph *g, int id, const NodeStats *stats)
+static QString g3s(double v) { return QString::number(v, 'g', 3); }
+
+void InspectorPanel::show(Graph *g, int id, const QMap<int, NodeStats> *stats)
 {
     while (QLayoutItem *it = m_formLayout->takeAt(0)) {
         delete it->widget();
         delete it;
     }
     Node *n = id ? g->node(id) : nullptr;
+    const NodeStats *st = nullptr;
+    if (n && stats) {
+        auto it = stats->constFind(id);
+        if (it != stats->constEnd() && (it->done || !it->loss.isEmpty()))
+            st = &it.value();
+    }
+    m_hist->setStats(st);
+    m_curve->setStats(st);
+    m_weights->setRowCount(0);
     if (!n) {
         m_title->setText("Nothing selected");
         m_doc->clear();
-        m_stats->clear();
+        m_tabs->setTabEnabled(1, false);
+        m_tabs->setTabEnabled(2, false);
+        m_tabs->setCurrentIndex(0);
         return;
     }
     m_title->setText(n->title);
     m_doc->setText(QString("%1\n%2").arg(n->brick.id, n->brick.doc));
-    m_stats->setText(stats && stats->done
-                         ? QString("Last run: %1 ms → %2 %3").arg(stats->ms, 0, 'f', 1).arg(stats->type, stats->shape)
-                         : QString());
+
+    // Parameters
+    const bool readOnly = n->brick.kind == "op";
     auto *form = new QFormLayout;
     auto *host = new QWidget;
     host->setLayout(form);
@@ -294,6 +346,7 @@ void InspectorPanel::show(Graph *g, int id, const NodeStats *stats)
         auto *edit = new QLineEdit(n->params.value(p.name));
         edit->setPlaceholderText(p.required ? "required" : p.defaultValue);
         edit->setToolTip(p.annotation.isEmpty() ? p.name : p.name + " : " + p.annotation);
+        edit->setReadOnly(readOnly);
         const int nid = n->id;
         connect(edit, &QLineEdit::textEdited, this, [this, g, nid, name = p.name](const QString &v) {
             if (Node *nn = g->node(nid)) {
@@ -310,6 +363,72 @@ void InspectorPanel::show(Graph *g, int id, const NodeStats *stats)
         form->addRow(new QLabel("This brick has no parameters."));
     m_formLayout->addWidget(host);
     m_formLayout->addStretch();
+
+    // Data
+    m_tabs->setTabEnabled(1, st != nullptr);
+    if (st) {
+        QStringList parts;
+        parts << QString("<b>%1</b>").arg((st->shape.isEmpty() ? st->type : st->shape).toHtmlEscaped());
+        if (!st->dtype.isEmpty())
+            parts << st->dtype;
+        if (st->bytes >= 0)
+            parts << QString("%1 KB").arg(st->bytes / 1024.0, 0, 'f', 1);
+        if (st->done)
+            parts << formatMs(st->ms);
+        if (st->params > 0)
+            parts << QString("%1 params").arg(formatCount(st->params));
+        m_summary->setText(parts.join(" · "));
+        m_preview->setPlainText(st->preview);
+        m_preview->setVisible(!st->preview.isEmpty());
+
+        QString ch;
+        for (const Edge &e : g->inputsOf(id)) {
+            if (!stats->contains(e.from) || !g->node(e.from))
+                continue;
+            const NodeStats &in = (*stats)[e.from];
+            ch += QString("<span style='color:#9AA4B6'>in</span> %1: %2").arg(g->node(e.from)->title.toHtmlEscaped(), (in.shape.isEmpty() ? in.type : in.shape).toHtmlEscaped());
+            if (in.hasValues)
+                ch += QString("  μ %1  σ %2").arg(g3s(in.mean), g3s(in.stdev));
+            ch += "<br>";
+        }
+        if (!ch.isEmpty()) {
+            ch += QString("<span style='color:#3DD6C8'>out</span> %1").arg((st->shape.isEmpty() ? st->type : st->shape).toHtmlEscaped());
+            if (st->hasValues)
+                ch += QString("  μ %1  σ %2").arg(g3s(st->mean), g3s(st->stdev));
+            const auto ins = g->inputsOf(id);
+            if (!ins.isEmpty() && stats->contains(ins.first().from) && (*stats)[ins.first().from].hasValues && st->hasValues) {
+                const NodeStats &in = (*stats)[ins.first().from];
+                ch += QString("<br><b>Change:</b> mean %1 → %2, std %3 → %4").arg(g3s(in.mean), g3s(st->mean), g3s(in.stdev), g3s(st->stdev));
+                if (in.shape != st->shape)
+                    ch += QString(", shape %1 → %2").arg(in.shape.toHtmlEscaped(), st->shape.toHtmlEscaped());
+            }
+        }
+        m_changes->setText(ch);
+        m_changes->setVisible(!ch.isEmpty());
+        m_curve->setVisible(!st->loss.isEmpty());
+        m_hist->setVisible(st->hasValues);
+    }
+
+    // Weights (models)
+    const QJsonArray ws = n->info["weights"].toArray();
+    m_tabs->setTabEnabled(2, !ws.isEmpty());
+    m_weights->setRowCount(ws.size());
+    for (int r = 0; r < ws.size(); ++r) {
+        const QJsonObject w = ws[r].toObject();
+        QStringList dims;
+        for (const auto &d : w["shape"].toArray())
+            dims << QString::number(d.toInt());
+        auto put = [&](int c, const QString &t) { m_weights->setItem(r, c, new QTableWidgetItem(t)); };
+        put(0, w["name"].toString());
+        put(1, "(" + dims.join(", ") + ")");
+        put(2, formatCount(qint64(w["count"].toDouble())));
+        put(3, w.contains("mean") ? g3s(w["mean"].toDouble()) : "");
+        put(4, w.contains("std") ? g3s(w["std"].toDouble()) : "");
+        put(5, w.contains("min") ? QString("%1 / %2").arg(g3s(w["min"].toDouble()), g3s(w["max"].toDouble())) : "");
+        put(6, w.contains("zero_frac") ? QString("%1%").arg(qRound(100 * w["zero_frac"].toDouble())) : "");
+    }
+    if (!m_tabs->isTabEnabled(m_tabs->currentIndex()))
+        m_tabs->setCurrentIndex(0);
 }
 
 // ───────────────────────────── Insights ─────────────────────────────

@@ -9,6 +9,8 @@
                                                          ▼
                     venv/bin/python  introspect.py  →  bricks JSON
                     venv/bin/python  runner.py      →  JSON-lines events
+                    venv/bin/python  introspect_code.py → bricks from your code (ast only)
+                    venv/bin/python  inspect_model.py   →  ONNX graph / traced run
 ```
 
 ## Core (no widgets)
@@ -32,7 +34,22 @@ One JSON object per stdout line:
 | `start` | `id` |
 | `done` | `id`, `ms`, `summary` (`type`, `shape`, `dtype`, `bytes`, `len`) |
 | `error` | `id`, `message`, `trace` |
+| `progress` | `id`, `epoch`, `epochs`, `loss`, `val_loss`, `metric`, `metric_name`, `ms` (training) |
 | `finished` | `total_ms` |
+
+`done.summary` carries `type`, `shape`, `dtype`, `bytes`, `params` and `stats` (min, max, mean, std, nan, inf, zero_frac, a 24-bin histogram) plus a short `preview`. All numbers are strict JSON: NaN and Inf travel as the strings `"nan"`/`"inf"`.
+
+## Model building and training (runner.py)
+`model_regions()` finds the nodes between `loom.ModelInput` and `loom.Model`. Those nodes are *owned* by the model: the main loop skips them and `build_model()` instantiates them, assembles a `GraphModule` (a `torch.nn.Module` when torch imports, a plain callable otherwise), and dry-runs it with a small batch, emitting `flow`/`start`/`done` per layer. `train()` picks torch, Keras, or an estimator with `partial_fit`/`fit` and emits one `progress` event per epoch.
+
+## Code to bricks
+`introspect_code.py` parses your source with `ast` (never executes it) and emits bricks with id `loom_custom.<name>`. At run time `runner.py` executes the same source as the module `loom_custom`. The source lives in the graph file (`custom_code`).
+
+## Model inspector
+`inspect_model.py graph` builds one brick per ONNX operator (ids: inputs, operators, outputs), runs shape inference, and summarises weights. `inspect_model.py trace` exposes every intermediate tensor as an output, runs ONNX Runtime with optimisations disabled and profiling on, and reports per-operator kernel times with value statistics.
+
+## Replay and what the screen shows
+`MainWindow` keeps two maps: `m_stats` is everything the run produced (analysis, saving) and `m_shown` is what the animation has revealed so far, so slow-motion replay never spoils results early.
 
 ## Web viewer
 `docs/viewer.js` is dependency-free. Its analyzer mirrors `Analyzer.cpp`; both are tested against the files in `examples/`.

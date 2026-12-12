@@ -24,6 +24,8 @@ public:
     void setState(State s) { m_state = s; update(); }
     void setStats(const NodeStats &s);
     void setHeat(qreal h) { m_heat = h; update(); }
+    void setProgress(const QString &t) { m_progress = t; update(); }
+    void setSubtitle(const QString &t) { m_sub = t; update(); }
     void setFlagged(bool f) { m_flagged = f; update(); }
     void reset();
     void tick(qreal dt);
@@ -41,7 +43,7 @@ protected:
     QVariant itemChange(GraphicsItemChange change, const QVariant &value) override;
 private:
     int m_id;
-    QString m_title, m_sub, m_badge;
+    QString m_title, m_sub, m_badge, m_progress;
     QColor m_color;
     State m_state = Idle;
     qreal m_heat = 0, m_pulse = 0;
@@ -117,6 +119,7 @@ class CanvasView : public QGraphicsView {
 public:
     explicit CanvasView(CanvasScene *scene, QWidget *parent = nullptr);
     void fitAll();
+    void showStart(qreal scale = 0.6);          // big graphs: readable zoom at the first brick
 signals:
     void brickDropped(const QString &brickId, const QPointF &scenePos);
 protected:

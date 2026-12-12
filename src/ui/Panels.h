@@ -2,6 +2,7 @@
 #include "core/Analyzer.h"
 #include "core/BrickLibrary.h"
 #include "core/Graph.h"
+#include "core/RunSession.h"
 #include "core/VenvManager.h"
 #include <QComboBox>
 #include <QLabel>
@@ -11,6 +12,8 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QTextBrowser>
+#include <QTabWidget>
+#include <QTableWidget>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QTreeWidget>
@@ -67,18 +70,26 @@ private:
     QStringList m_pendingScan;
 };
 
-// ── Inspector: edit parameters of the selected brick
+// ── Inspector: parameters, the data a brick produced, and (for models) its weights
+class HistogramWidget;
+class CurveWidget;
 class InspectorPanel : public QWidget {
     Q_OBJECT
 public:
     InspectorPanel(QWidget *parent = nullptr);
-    void show(Graph *g, int nodeId, const NodeStats *stats);
+    void show(Graph *g, int nodeId, const QMap<int, NodeStats> *stats);
+    void showTab(int index) { if (m_tabs->isTabEnabled(index)) m_tabs->setCurrentIndex(index); }
 signals:
     void edited();
 private:
-    QLabel *m_title, *m_doc, *m_stats;
+    QLabel *m_title, *m_doc, *m_summary, *m_changes;
+    QTabWidget *m_tabs;
     QWidget *m_form;
     QVBoxLayout *m_formLayout;
+    HistogramWidget *m_hist;
+    CurveWidget *m_curve;
+    QPlainTextEdit *m_preview;
+    QTableWidget *m_weights;
 };
 
 // ── Insights: deterministic findings + LLM review

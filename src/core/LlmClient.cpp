@@ -3,6 +3,7 @@
 #include <QJsonDocument>
 #include <QSettings>
 #include <QUrl>
+#include <algorithm>
 
 namespace loom {
 
@@ -49,6 +50,21 @@ QString LlmClient::buildPrompt(const Graph &g, const QVector<Finding> &findings,
             line += QString(" -> %1 %2 in %3 ms").arg(s.type, s.shape).arg(s.ms, 0, 'f', 1);
             if (s.bytes >= 0)
                 line += QString(", %1 KB").arg(s.bytes / 1024);
+            if (s.hasValues)
+                line += QString("; values mean=%1 std=%2 range=[%3, %4] zeros=%5%")
+                            .arg(s.mean, 0, 'g', 3).arg(s.stdev, 0, 'g', 3).arg(s.min, 0, 'g', 3).arg(s.max, 0, 'g', 3).arg(qRound(100 * s.zeroFrac));
+            if (s.nan + s.inf > 0)
+                line += QString("; NaN=%1 Inf=%2").arg(s.nan).arg(s.inf);
+            if (s.params > 0)
+                line += QString("; %1 parameters").arg(s.params);
+            if (!s.loss.isEmpty()) {
+                line += QString("; training %1 epochs, loss %2 -> %3").arg(s.loss.size()).arg(s.loss.first(), 0, 'g', 3).arg(s.loss.last(), 0, 'g', 3);
+                if (s.valLoss.size() == s.loss.size())
+                    line += QString(", val_loss %1 -> %2 (best %3)").arg(s.valLoss.first(), 0, 'g', 3).arg(s.valLoss.last(), 0, 'g', 3)
+                                .arg(*std::min_element(s.valLoss.begin(), s.valLoss.end()), 0, 'g', 3);
+                if (!s.metric.isEmpty() && !qIsNaN(s.metric.last()))
+                    line += QString(", %1 %2").arg(s.metricName.isEmpty() ? "metric" : s.metricName).arg(s.metric.last(), 0, 'g', 3);
+            }
         }
         p << line;
     }
@@ -86,6 +102,9 @@ void LlmClient::review(const QString &prompt)
         "leakage, scaling or encoding before the split, leakage through cross-validation or time ordering), "
         "'## Bottlenecks' (use the timings and shapes; say what is slow and why), "
         "'## Suggestions' (a short prioritised list; name concrete bricks from the library when possible). "
+        "When training curves are present, judge convergence, overfitting and learning-rate issues. "
+        "When value statistics are present, say where activations vanish, explode or die. "
+        "Custom bricks (package 'custom') are the user's own code; you only see their names and signatures. "
         "If a section has nothing to report, say so in one line. Do not invent facts about the data.";
     const QJsonObject body{
         {"model", s.model},

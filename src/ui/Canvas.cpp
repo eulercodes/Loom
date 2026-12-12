@@ -44,6 +44,7 @@ void NodeItem::reset()
     m_state = Idle;
     m_heat = 0;
     m_badge.clear();
+    m_progress.clear();
     m_flagged = false;
     update();
 }
@@ -129,7 +130,7 @@ void NodeItem::paint(QPainter *p, const QStyleOptionGraphicsItem *, QWidget *)
                 QFontMetrics(f).elidedText(m_sub, Qt::ElideMiddle, int(W - 20)));
     p->setPen(m_state == Failed ? palette::danger : palette::text);
     p->drawText(QRectF(10, 49, W - 20, 16), Qt::AlignVCenter,
-                m_state == Running ? QStringLiteral("running…") : m_badge);
+                m_state == Running ? (m_progress.isEmpty() ? QStringLiteral("running…") : m_progress) : m_badge);
 
     if (m_flagged) {
         p->setBrush(palette::warn);
@@ -215,7 +216,7 @@ void EdgeItem::paint(QPainter *p, const QStyleOptionGraphicsItem *, QWidget *)
         }
     }
 
-    QString tag = m_slot >= 0 ? QString("[%1]").arg(m_slot) : (m_slot == -2 ? "fitted" : "");
+    QString tag = m_slot >= 0 ? QString("[%1]").arg(m_slot) : (m_slot == -2 ? "object" : "");
     if (m_order > 0)
         tag = QString("arg %1 %2").arg(m_order).arg(tag).trimmed();
     const QString text = (m_label + (m_label.isEmpty() || tag.isEmpty() ? "" : "  ") + tag).trimmed();
@@ -260,6 +261,10 @@ NodeItem *CanvasScene::createNodeItem(const Node &n)
 {
     auto *item = new NodeItem(n.id, n.brick, n.title);
     item->setPos(n.pos);
+    if (n.brick.package == "onnx") {
+        const qint64 params = qint64(n.info["params"].toDouble());
+        item->setSubtitle(params > 0 ? QString("ONNX · %1 params").arg(params) : QString("ONNX · %1").arg(n.brick.name));
+    }
     addItem(item);
     m_nodes.insert(n.id, item);
     connect(item, &NodeItem::moved, this, [this, item] {
@@ -465,7 +470,7 @@ void CanvasScene::contextMenuEvent(QGraphicsSceneContextMenuEvent *e)
             const int n = QInputDialog::getInt(nullptr, "Output item", "Index:", qMax(0, ge->slot), 0, 99, 1, &ok);
             if (ok) setSlot(n);
         });
-        menu.addAction("Fitted object (for Predict / Transform)", [=] { setSlot(-2); });
+        menu.addAction("Object itself (fitted object, or a function / model instance)", [=] { setSlot(-2); });
         menu.addSeparator();
         menu.addAction("Disconnect", [=] {
             m_graph->removeEdge(ed->edgeId());
@@ -512,6 +517,15 @@ void CanvasView::fitAll()
     fitInView(r.adjusted(-70, -70, 70, 70), Qt::KeepAspectRatio);
     if (transform().m11() > 1.1)
         setTransform(QTransform::fromScale(1.1, 1.1));
+}
+
+void CanvasView::showStart(qreal scale)
+{
+    const QRectF r = scene()->itemsBoundingRect();
+    if (r.isEmpty())
+        return;
+    setTransform(QTransform::fromScale(scale, scale));
+    centerOn(QPointF(r.left() + viewport()->width() / (2 * scale) - 80, r.center().y()));
 }
 
 void CanvasView::wheelEvent(QWheelEvent *e)

@@ -11,27 +11,35 @@
   <a href="https://eulercodes.github.io/loom/"><img src="https://img.shields.io/badge/web%20viewer-open-3DD6C8" alt="Web viewer"></a>
 </p>
 
-**Loom** is a desktop app for building machine learning pipelines out of bricks. It creates a Python virtual environment, installs the packages you ask for, reads every public class and function in them, and gives you a searchable library of bricks to snap together on a canvas. Run the pipeline and watch the data move along the connections, with the shape and time of every step. An LLM you choose reviews the result for **data leakage** and **bottlenecks**.
+**Loom** is a desktop app for building machine learning pipelines out of bricks. It creates a Python virtual environment, installs the packages you ask for, reads every public class and function in them, and gives you a searchable library of bricks to weave together on a canvas. Run the pipeline and watch the data move along the connections, with the **time, shape and statistics of every step**. Write your own losses and layers and they become bricks too. Assemble and train a `torch` model, or open an `.onnx` file and inspect every operator. An LLM you choose reviews the result for **data leakage** and **bottlenecks**.
 
 <p align="center">
-  <img src="docs/assets/screenshot-leaky.png" alt="Loom running a pipeline that scales the data before splitting it; the Insights panel flags the leak" width="100%">
+  <img src="docs/assets/screenshot-leaky.png" alt="Loom running a pipeline that scales the data before splitting it; the Insights panel flags the leak and the Timeline lists every step" width="100%">
 </p>
 
-> The screenshot is a real run of `examples/leaky_pipeline.loom.json`. The scaler sees every row before the split, and Loom says so.
+> A real run of `examples/leaky_pipeline.loom.json`: the scaler sees every row before the split, and Loom says so. The Timeline at the bottom lists every step with its time and what the data looks like after it.
 
 ## Why
 
-Notebooks hide the shape of a model. A diagram shows it but does not run. Loom is both: the diagram is the program, so what you see is what executes, and its structure is something a tool can reason about. That is what makes the leakage checks possible.
+Notebooks hide the shape of a model. A diagram shows it but does not run. Loom is both: the diagram is the program, so what you see is what executes, and its structure is something a tool can reason about. That is what makes the leakage checks, per-step timing and live training curves possible.
 
 ## Features
 
-- **Any package becomes bricks.** Scan `scikit-learn`, `torch`, `xgboost` or your own library. Loom indexes signatures, defaults, docs and capabilities (`fit`, `transform`, `predict`, `forward`) and sorts bricks into categories such as Models, Preprocessing, Metrics, Datasets and Layers.
-- **Environments handled for you.** Create a venv, `pip install`, list installed packages, all from the app. Nothing touches your system Python.
-- **A canvas like a lego set.** Drag from the library, wire output ports to input ports, edit parameters in the inspector. Connections can carry the whole output, one item of a tuple (`train_test_split` returns four), or a fitted object.
-- **Live, animated data flow.** Particles travel along each connection as bricks run. Every brick shows output shape and time, a heat bar shows its share, and slow-motion replay lets you follow the order of execution.
-- **Leakage and bottleneck checks.** Fast offline rules run on every pipeline; an LLM adds a deeper review with concrete suggestions.
-- **Export and share.** Export a readable Python script. Save pipelines as small JSON files that include the last run, then replay them in the [web viewer](https://eulercodes.github.io/loom/#viewer).
-- **Native builds.** Qt 6 and C++17 on Linux, Windows and macOS, with proper icons for each.
+- **Any package becomes bricks.** Scan `scikit-learn`, `torch`, `xgboost` or your own library. Loom indexes signatures, defaults, docs and capabilities and sorts bricks into categories such as Models, Preprocessing, Metrics, Datasets and Layers.
+- **Environments handled for you.** Create a venv, `pip install`, list installed packages, all from the app.
+- **A canvas like a lego set.** Drag from the library, wire output ports to input ports, edit parameters in the inspector. Connections carry the whole output, one item of a tuple (`train_test_split` returns four), or the object itself (a fitted scaler, a loss function, an untrained model).
+- **Time every step.** A live clock, then *compute* and *wall-clock* time. A Timeline lists each brick in execution order with its time, a running total and its share.
+- **Watch the data change.** Particles travel along each connection as bricks run. Every brick reports shape, dtype and value statistics; the Inspector's Data tab shows a histogram and compares the output with the inputs.
+- **Your code, as bricks.** Write a loss, activation, layer, transformer or metric in the Code panel; it appears in the library.
+- **Build, train, inspect.** Assemble a model from layer bricks and train it with a live loss curve, or open an ONNX model and see every operator with real kernel timings.
+- **Leakage, numerics and training checks.** Fast offline rules on every pipeline; an LLM adds a deeper review with concrete suggestions.
+- **Replay, export, share.** Saved pipelines keep their last run and replay at any pace, even without Python. Export a readable script. Open files in the [web viewer](https://eulercodes.github.io/loom/#viewer).
+- **Native builds.** Qt 6 and C++17 on Linux, Windows and macOS.
+
+<p align="center">
+  <img src="docs/assets/screenshot-training.png" alt="Training with a live accuracy curve in the Inspector" width="49%">
+  <img src="docs/assets/screenshot-onnx.png" alt="An ONNX model with per-operator timings" width="49%">
+</p>
 
 ## Install
 
@@ -61,10 +69,58 @@ ctest --test-dir build --output-on-failure
 ## Your first pipeline in two minutes
 
 1. Open the **Environment** tab, press **Create environment**.
-2. Type `scikit-learn` and press **Install and scan**. Loom installs it and fills the **Bricks** tab with about 900 bricks.
-3. Choose **File > Examples > Leaky pipeline** and press **Run**. Watch the flow, then open **Insights** to read the leakage finding.
-4. Open the **Clean pipeline** example and compare: the scaler is fitted after the split, and the fitted object is reused on the test data through a `fitted` connection.
-5. Build your own: search for `random forest`, drag it in, connect, run.
+2. Type `scikit-learn` and press **Install and scan**. Loom fills the **Bricks** tab with about 900 bricks.
+3. Choose **File > Examples > Leaky pipeline** and press **Run**. Watch the flow, read the **Timeline**, then open **Insights** for the leakage finding.
+4. Open **Clean pipeline** and compare: the scaler is fitted after the split and reused on the test data through an *object* connection.
+5. Press **Run > Replay last run** to watch it again in slow motion. Build your own: search for `random forest`, drag it in, connect, run.
+
+## Time every step, watch the data change
+
+While a pipeline runs, the toolbar shows a live clock; afterwards it shows **compute** time (inside Python, summed over steps) and **wall-clock** time (including Python start-up and imports) separately. The **Timeline** panel lists every brick in execution order:
+
+| Column | Meaning |
+|---|---|
+| Output | shape, dtype and, for models, parameter count |
+| Time, Σ | the brick's time and the running total |
+| Share | a bar showing its share of the whole run |
+| Mean, Std, Range | what the values look like after this step |
+
+Select a brick and open the **Data** tab in the Inspector: a histogram of its output, the mean marked, a preview of the first values, and a *Change* line comparing the output with its first input (for example `mean 0.679 → 0.417, std 0.493 → 0.617`). Rows with NaN or Inf are shown in red.
+
+Saved pipelines (`File > Save`) include their last run. **Run > Replay last run** animates it again at any pace (Live, Slow, Cinematic), and the [web viewer](https://eulercodes.github.io/loom/#viewer) can play the same file. Replay needs no Python.
+
+## Your code, as bricks
+
+Open the **Code** panel and write Python, or insert a template (loss, activation, `torch.nn.Module` layer, transformer, metric):
+
+```python
+# loom: category=Losses
+def my_loss(pred, target, delta: float = 1.0):
+    """Huber loss."""
+    import torch
+    err = pred.reshape(target.shape) - target
+    return torch.where(err.abs() < delta, 0.5 * err ** 2, delta * (err.abs() - 0.5 * delta)).mean()
+```
+
+Every public function and class becomes a brick in the **custom** package, with its parameters, defaults and docstring. Loom reads the code with Python's `ast` module and **never executes it to do so**; it runs only when you press Run. The category comes from a `# loom: category=...` comment above the definition, or from the name and shape (loss, activation, `nn.Module`, `fit`/`transform`...). The code is saved inside the pipeline file.
+
+To use a function itself rather than its result, for example a loss for `Train`, connect it with an **object** edge (right-click an edge > *Object itself*). A brick with no inputs whose outgoing edges are all object edges is not called; it just provides the function.
+
+## Build and train a model
+
+Three built-in bricks (category **Training**):
+
+- **ModelInput**: the start of a model. Give it a dummy batch shape such as `(8, 4)`, or connect real data.
+- **Model**: the end. Everything between `ModelInput` and `Model` is assembled into **one model**: a `torch.nn.Module` when torch is installed. Layers can be `torch.nn.Linear` bricks, your own `nn.Module` classes, or functions (`torch.relu`, your own activation), and can branch and merge. The model is dry-run once, so **every layer reports its output shape and time** and the data animates through it.
+- **Train**: inputs in order `model, X, y` and optionally a loss function (object edge). Parameters: `epochs`, `lr`, `batch_size`, `optimizer` (adam, adamw, sgd, rmsprop), `loss` (mse, l1, huber, bce, cross_entropy), `val_split`, `device`. It streams loss (and validation loss and accuracy) per epoch to a live curve, and the Insights panel flags divergence, a loss that barely moves, and overfitting.
+
+`Train` also accepts Keras models, and any estimator with `partial_fit` (one epoch per call) or `fit`. See `examples/training_pipeline.loom.json`.
+
+## Inspect an existing model (ONNX)
+
+**File > Open model (ONNX)** turns an `.onnx` file into a graph: one brick per operator, colored by kind (layers, activations, normalisation, pooling, tensor ops), with edges, tensor shapes from shape inference, **weights with their statistics and parameter counts**. Press **Run** to trace it with ONNX Runtime: Loom feeds random inputs of the right shape (set your own with *Run > Model input shape*) and reports, for every operator, the **real kernel time**, output shape and value statistics, animated along the graph. Optimisations are disabled so every operator is measured separately, which means times differ from an optimised deployment.
+
+Loom installs `onnx` and `onnxruntime` into the environment on request. For PyTorch or TensorFlow models, export to ONNX first (`torch.onnx.export`, `tf2onnx`). Try `examples/tiny_cnn.onnx`, a small residual CNN.
 
 ## How bricks run
 
@@ -73,26 +129,35 @@ Each brick receives the outputs of its upstream bricks, in the order the connect
 | Brick type | What Loom does |
 |---|---|
 | function | `fn(*inputs, **params)` |
-| class with `fit_transform` | `Class(**params).fit_transform(*inputs)`; output is the transformed data, the fitted object stays available through a *fitted* connection |
+| class with `fit_transform` | `Class(**params).fit_transform(*inputs)`; output is the transformed data, the fitted object is available through an *object* connection |
 | class with `fit` | `Class(**params).fit(*inputs[:2])`; output is the fitted model |
 | callable class (e.g. `torch.nn.Module`) | `Class(**params)(*inputs)` |
-| `Predict` (built in) | `model.predict(X)`, or `model(X)` under `no_grad` for torch |
-| `Transform` (built in) | `fitted.transform(X)` |
-| `Select` (built in) | `inputs[0][index]` |
+| reference node (no inputs, only object edges out) | not called; provides the function or instance itself |
+| `Predict` | `model.predict(X)`, or `model(X)` under `no_grad` for torch |
+| `Transform` | `fitted.transform(X)` |
+| `Select` | `inputs[0][index]` |
+| `ModelInput` ... `Model` | the bricks in between are assembled into one model |
+| `Train` | trains `model` on `X`, `y` with live progress |
 
-Parameters are Python literals (`0.25`, `"gini"`, `[1, 2]`, `None`); anything that does not parse is passed as a string. `File > Export Python script` writes the same logic as plain code.
+Parameters are Python literals (`0.25`, `"gini"`, `[1, 2]`, `None`); anything that does not parse is passed as a string. `File > Export Python script` writes the same logic as plain code; model building and training bricks are not exported yet.
 
 ## Checks
 
 | Check | Severity | Triggers when |
 |---|---|---|
-| Fit before split | high | a scaler, encoder, imputer or decomposition is upstream of `train_test_split`, a `KFold`, or `cross_val_score` |
+| Fit before split | high | a scaler, encoder, imputer or decomposition (including your own `fit`/`transform` classes) is upstream of `train_test_split`, a `KFold`, or `cross_val_score` |
+| NaN or Inf | high | a brick's output contains them |
+| Diverged training | high | the loss became NaN or Inf |
 | Scoring the training half | warning | a metric reads slot 0 or 2 of `train_test_split` |
 | No holdout | warning | a model is fitted and no splitter exists |
 | Bottleneck | warning | one brick takes at least 40 % of a run (and 50 ms), or produces more than 256 MB |
+| Dead activations | warning | an activation brick outputs more than 90 % zeros |
+| Collapsed or exploding values | warning | output std below 1e-6, or magnitudes above 1e6 |
+| Loss barely moved | warning | six or more epochs and under 5 % improvement |
+| Overfitting | warning | validation loss rose more than 15 % from its best while training loss kept falling |
 | Structure | warning / info | cycles, unset required parameters, unconnected bricks, estimators without features and targets |
 
-The same rules run in the web viewer (`docs/viewer.js`) and are covered by tests on both sides.
+The structural and leakage rules also run in the web viewer (`docs/viewer.js`), and both implementations are covered by tests.
 
 ### LLM review
 
@@ -104,34 +169,40 @@ ollama pull llama3.1
 ollama serve        # Loom's default: http://localhost:11434/v1, model llama3.1
 ```
 
-LM Studio, vLLM, and hosted APIs work the same way; set the key in the dialog or in `LOOM_LLM_API_KEY`. The model receives **only metadata**: brick names, parameters, output shapes, timings and the offline findings. It never receives your rows. It is asked to confirm or refute the findings, look for leakage the rules cannot see (target leakage, time ordering, encoding before the split) and propose prioritised changes using bricks from your library.
+LM Studio, vLLM, and hosted APIs work the same way; set the key in the dialog or in `LOOM_LLM_API_KEY`. The model receives **only metadata**: brick names, parameters, output shapes, timings, value statistics (mean, std, range, zero fraction), training curves and the offline findings. It never receives your rows or your custom code, only the names and signatures of custom bricks.
 
 ## Files
 
 | Path | What |
 |---|---|
 | `src/core` | Graph model, analyzer, venv and pip, introspection, runner session, LLM client (no widgets) |
-| `src/ui` | Canvas, panels, main window, theme |
-| `resources/python` | `introspect.py` and `runner.py`, embedded in the binary |
+| `src/ui` | Canvas, panels, timeline, code editor, main window, theme |
+| `resources/python` | `runner.py`, `introspect.py`, `introspect_code.py`, `inspect_model.py`, embedded in the binary |
+| `tests`, `tests/python` | C++ tests (QtTest) and Python tests (unittest) |
 | `docs` | GitHub Pages site and web viewer; [architecture](docs/ARCHITECTURE.md), [graph format](docs/GRAPH_FORMAT.md) |
-| `examples` | Clean and leaky pipelines with recorded runs |
+| `examples` | Five pipelines with recorded runs, and `tiny_cnn.onnx` |
 | `packaging` | Desktop entry, AppStream, `.ico`, `.icns`, Inno Setup script |
+
+Environment variables: `LOOM_ENV_DIR` (virtual environment to use), `LOOM_LLM_API_KEY`.
 
 ## Limits you should know about
 
-Loom is version 0.1.
+Loom is version 0.2.
 
-- Execution is a single forward pass. Neural-network bricks run as callables; there is no training loop brick yet.
+- **PyTorch support is verified by CI, not by the author's machine.** The model builder and trainer are exercised by `tests/python/test_torch.py` on GitHub's CPU runners. **Keras / TensorFlow training has no automated test yet.** The sklearn (`partial_fit`), custom-code, runner and ONNX paths run in the regular test suite.
+- Only **ONNX** files can be opened as models. There is no `.pt`, `.h5` or `.safetensors` import.
+- ONNX traces use **random inputs**: the statistics describe the model's behaviour on random data, not on yours. Per-operator times come from ONNX Runtime's profiler with optimisations off.
+- Model building and training bricks are not part of *Export Python script* yet.
 - Dispatch rules are heuristics based on method names. Libraries with unusual APIs may need a small helper function brick.
 - Scanning imports modules, and a few submodules with optional dependencies are skipped (the log reports how many).
 - Leakage rules cover the classic mistakes; they cannot prove a pipeline is clean.
 - The Windows and macOS packages are unsigned.
 
-See [SECURITY.md](SECURITY.md) for what running and scanning code means.
+See [SECURITY.md](SECURITY.md) for what running and scanning code means. In particular: custom code runs when you press Run, and ONNX files are parsed by `onnx` and executed by ONNX Runtime, so open models only from sources you trust.
 
 ## Roadmap
 
-Training-loop and cross-validation bricks, GPU and memory profiling, subgraph bricks (a saved pipeline as one brick), more checks, signed installers.
+`.pt` and `.safetensors` import, exporting model building and training to Python, subgraph bricks (a saved pipeline as one brick), GPU and memory profiling, DataLoader and augmentation bricks, signed installers.
 
 ## Contributing
 

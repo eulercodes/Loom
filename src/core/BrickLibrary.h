@@ -13,7 +13,7 @@ public:
 
     void setCacheDir(const QString &dir);          // <env>/.loom
     void loadCache();
-    void addPackage(const QString &package, const QVector<BrickSpec> &bricks, const QString &version);
+    void addPackage(const QString &package, const QVector<BrickSpec> &bricks, const QString &version, bool persist = true);
     void removePackage(const QString &package);
 
     QStringList packages() const { return m_byPackage.keys(); }

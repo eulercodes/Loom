@@ -48,7 +48,24 @@ QVector<BrickSpec> builtinBricks()
         b.params = std::move(params);
         return b;
     };
+    auto train = [&](const QString &name, const QString &doc, QVector<ParamSpec> params = {}) {
+        BrickSpec b = mk(name, doc, std::move(params));
+        b.category = "Training";
+        return b;
+    };
     return {
+        train("ModelInput", "Start of a model. Everything between ModelInput and Model is assembled into one model "
+                            "(a torch.nn.Module when torch is installed). Give it a dummy batch shape, or connect real data.",
+              {{"shape", "(8, 4)", "tuple", false}}),
+        train("Model", "End of a model. Connect the last layer here. The model is dry-run once so every layer reports "
+                       "its output shape and time."),
+        train("Train", "Trains a model. Inputs, in order: model, X, y, and optionally a loss function (connect it with "
+                       "an 'object' edge). Supports torch, keras, and estimators with partial_fit or fit. "
+                       "Streams loss per epoch.",
+              {{"epochs", "10", "int", false}, {"lr", "0.001", "float", false}, {"batch_size", "32", "int", false},
+               {"optimizer", "'adam'", "adam | adamw | sgd | rmsprop", false},
+               {"loss", "'mse'", "mse | l1 | huber | bce | cross_entropy (ignored if a loss function is connected)", false},
+               {"val_split", "0.0", "float", false}, {"device", "'auto'", "auto | cpu | cuda", false}}),
         mk("Predict", "Takes (model, X) and returns model.predict(X), or model(X) for callables."),
         mk("Transform", "Takes (fitted, X) and returns fitted.transform(X). Connect the fitted preprocessor "
                         "with the 'fitted object' edge mode so the test split reuses training statistics."),

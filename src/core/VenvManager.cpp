@@ -13,7 +13,9 @@ namespace loom {
 
 VenvManager::VenvManager(QObject *parent) : QObject(parent)
 {
-    m_envDir = QSettings().value("env/dir", defaultEnvDir()).toString();
+    // LOOM_ENV_DIR wins over the saved choice: handy for CI, scripts and portable setups
+    m_envDir = qEnvironmentVariableIsSet("LOOM_ENV_DIR") ? qEnvironmentVariable("LOOM_ENV_DIR")
+                                                          : QSettings().value("env/dir", defaultEnvDir()).toString();
 }
 
 QString VenvManager::defaultEnvDir()

@@ -2,6 +2,7 @@
 #include "Resources.h"
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QStandardPaths>
 
@@ -13,6 +14,12 @@ QString Introspector::extractScript(const QString &resourceName)
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/scripts";
     QDir().mkpath(dir);
     const QString dst = dir + "/" + resourceName;
+    for (const char *dep : {"runner.py"})        // inspect_model.py imports runner.py from its own folder
+        if (resourceName != dep) {                // always refresh: a stale copy would outlive an app upgrade
+            QFile::remove(dir + "/" + dep);
+            QFile::copy(QString(":/python/") + dep, dir + "/" + dep);
+            QFile::setPermissions(dir + "/" + dep, QFile::permissions(dir + "/" + dep) | QFileDevice::WriteOwner);
+        }
     QFile::remove(dst);
     QFile::copy(":/python/" + resourceName, dst);
     QFile::setPermissions(dst, QFile::permissions(dst) | QFileDevice::WriteOwner);
@@ -59,6 +66,77 @@ void Introspector::scan(const QString &python, const QString &module)
             emit failed("Could not start the environment's Python.");
     });
     m_proc->start(python, {extractScript("introspect.py"), module, "--out", m_outFile});
+}
+
+void Introspector::scanCode(const QString &python, const QString &code)
+{
+    if (m_codeProc) {                                  // the latest edit wins
+        m_codeProc->disconnect(this);
+        m_codeProc->kill();
+        m_codeProc->deleteLater();
+    }
+    const QString tmp = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
+    const QString src = tmp + "/loom-custom-code.py", out = tmp + "/loom-custom-bricks.json";
+    {
+        QFile f(src);
+        if (!f.open(QIODevice::WriteOnly))
+            return;
+        f.write(code.toUtf8());
+    }
+    QFile::remove(out);
+    m_codeProc = new QProcess(this);
+    QProcess *p = m_codeProc;
+    connect(p, &QProcess::finished, this, [this, p, out] {
+        QFile f(out);
+        if (f.open(QIODevice::ReadOnly)) {
+            const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+            QVector<BrickSpec> bricks;
+            for (const auto &v : o["bricks"].toArray())
+                bricks.push_back(BrickSpec::fromJson(v.toObject()));
+            QVector<CodeError> errors;
+            for (const auto &e : o["errors"].toArray())
+                errors.push_back({e.toObject()["line"].toInt(1), e.toObject()["message"].toString()});
+            emit codeParsed(bricks, errors);
+        }
+        if (m_codeProc == p)
+            m_codeProc = nullptr;
+        p->deleteLater();
+    });
+    p->start(python, {extractScript("introspect_code.py"), src, "--out", out});
+}
+
+void Introspector::inspectModel(const QString &python, const QString &modelPath)
+{
+    if (m_modelProc && m_modelProc->state() != QProcess::NotRunning)
+        return;
+    delete m_modelProc;
+    const QString out = QStandardPaths::writableLocation(QStandardPaths::TempLocation) + "/loom-model-graph.json";
+    QFile::remove(out);
+    m_modelProc = new QProcess(this);
+    QProcess *p = m_modelProc;
+    connect(p, &QProcess::finished, this, [this, p, out] {
+        const QByteArray log = p->readAllStandardOutput() + p->readAllStandardError();
+        QFile f(out);
+        if (f.open(QIODevice::ReadOnly)) {
+            const QJsonObject g = QJsonDocument::fromJson(f.readAll()).object();
+            if (!g["nodes"].toArray().isEmpty()) {
+                emit modelGraph(g);
+                return;
+            }
+        }
+        QString msg = QString::fromUtf8(log).trimmed();
+        for (const QByteArray &line : log.split('\n')) {          // prefer the runner's own error message
+            const QJsonObject e = QJsonDocument::fromJson(line).object();
+            if (e["event"].toString() == "error")
+                msg = e["message"].toString();
+        }
+        emit modelFailed(msg.isEmpty() ? "The model could not be read." : msg);
+    });
+    connect(p, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart)
+            emit modelFailed("Could not start the environment's Python.");
+    });
+    p->start(python, {extractScript("inspect_model.py"), "graph", modelPath, "--out", out});
 }
 
 } // namespace loom

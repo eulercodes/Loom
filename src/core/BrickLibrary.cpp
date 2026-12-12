@@ -36,11 +36,11 @@ void BrickLibrary::loadCache()
     emit changed();
 }
 
-void BrickLibrary::addPackage(const QString &package, const QVector<BrickSpec> &bricks, const QString &version)
+void BrickLibrary::addPackage(const QString &package, const QVector<BrickSpec> &bricks, const QString &version, bool persist)
 {
     m_byPackage.insert(package, bricks);
     m_versions.insert(package, version);
-    if (!m_cacheDir.isEmpty()) {
+    if (persist && !m_cacheDir.isEmpty()) {
         QDir().mkpath(m_cacheDir);
         QJsonArray arr;
         for (const auto &b : bricks)
