@@ -33,7 +33,7 @@ Torch tests (`tests/python/test_torch.py`) skip themselves unless torch is insta
 - `docs`: GitHub Pages site and the web viewer. `examples`: sample pipelines.
 
 ## Guidelines
-- Add a test in `tests/test_core.cpp` for logic in `src/core`. If you change an analyzer rule, mirror it in `docs/viewer.js` and its test.
+- Add a test in `tests/test_core.cpp` for logic in `src/core`, and in `tests/test_gui.cpp` for anything that touches `MainWindow` (it runs a real window offscreen). If you change an analyzer rule, mirror it in `docs/viewer.js` and its test.
 - Keep the dispatch rules in `runner.py` and `Graph::toPython()` in sync, and update the README table.
 - Run `clang-format` on C++ you touch. Keep PRs focused; describe what you ran.
 - Regenerate icons and banners with `python scripts/make_brand.py` (source: `branding/logo.jpeg`); regenerate examples with `scripts/make_examples.py`.

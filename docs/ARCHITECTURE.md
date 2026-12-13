@@ -48,6 +48,11 @@ One JSON object per stdout line:
 ## Model inspector
 `inspect_model.py graph` builds one brick per ONNX operator (ids: inputs, operators, outputs), runs shape inference, and summarises weights. `inspect_model.py trace` exposes every intermediate tensor as an output, runs ONNX Runtime with optimisations disabled and profiling on, and reports per-operator kernel times with value statistics.
 
+## Editing and history
+`core/History` is a pure-Qt, snapshot-based undo stack: every committed edit stores the whole graph as JSON, consecutive commits with the same merge key (typing in one field) collapse into one step, and a *clean* marker tracks the state saved on disk. Graphs are small, so snapshots are simpler and safer than per-operation commands. `MainWindow::commitEdit()` is the single entry point; `restoreSnapshot()` rebuilds the scene, re-applies the visuals of the results that still exist, and prunes results of removed bricks. Edit shortcuts are scoped to the canvas (`Qt::WidgetWithChildrenShortcut`). `Graph::subgraph()/paste()` implement the clipboard and `Graph::autoLayout()` the tidy layout.
+
+The UI is the static library `loom_ui`, so `tests/test_gui.cpp` can drive a real `MainWindow` offscreen.
+
 ## Replay and what the screen shows
 `MainWindow` keeps two maps: `m_stats` is everything the run produced (analysis, saving) and `m_shown` is what the animation has revealed so far, so slow-motion replay never spoils results early.
 

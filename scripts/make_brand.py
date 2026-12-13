@@ -45,7 +45,7 @@ def icons():
                   sizes=[(s, s) for s in sizes], append_images=imgs[:-1])
     rounded(512).save(ROOT / "packaging/macos/loom.icns", format="ICNS")
 
-def banner(w, h, out, tag, title, logo_h):
+def banner(w, h, out, tag, title, logo_h, chips=None):
     im = Image.new("RGB", (w, h), BG)
     d = ImageDraw.Draw(im)
     r = 26
@@ -69,6 +69,15 @@ def banner(w, h, out, tag, title, logo_h):
     d.text((tx, y), "Loom", font=ft, fill=(236, 240, 245))
     d.text((tx, y + title * 1.25), "Weave machine learning pipelines", font=fs, fill=(170, 180, 196))
     d.text((tx, y + title * 1.25 + tag * 1.5), "from any Python package. Watch data flow.", font=fs, fill=(170, 180, 196))
+    if chips:                                           # feature chips under the tagline
+        cf, cx = font("Inter-SemiBold.otf", int(tag * 0.68)), tx
+        cy = int(y + title * 1.25 + tag * 1.5 + tag * 1.9)
+        for i, label in enumerate(chips):
+            tw = d.textlength(label, font=cf)
+            box = (cx, cy, cx + tw + 30, cy + int(tag * 1.25))
+            d.rounded_rectangle(box, radius=int(tag * 0.62), outline=COLS[i % 3], width=2, fill=(22, 24, 32))
+            d.text((cx + 15, cy + int(tag * 0.2)), label, font=cf, fill=(236, 240, 245))
+            cx = box[2] + 12
     for x in range(w):
         t = x / w
         d.line([(x, h - 6), (x, h)], fill=tuple(int(COLS[0][j] * (1 - t) + COLS[1][j] * t) for j in range(3)))
@@ -79,4 +88,6 @@ if __name__ == "__main__":
     (ROOT / "docs/assets").mkdir(parents=True, exist_ok=True)
     banner(1600, 480, ROOT / "docs/assets/banner.png", 34, 92, 300)
     banner(1280, 640, ROOT / "docs/assets/social-preview.png", 34, 104, 330)
+    banner(1280, 640, ROOT / "docs/assets/social-preview-v2.png", 34, 104, 330,
+           chips=["Time every step", "Code to bricks", "Train", "ONNX inspector"])
     print("brand assets written")

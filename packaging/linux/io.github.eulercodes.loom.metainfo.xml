@@ -16,6 +16,7 @@
   <url type="bugtracker">https://github.com/eulercodes/loom/issues</url>
   <provides><binary>loom</binary></provides>
   <releases>
+    <release version="0.3.0" date="2026-12-13"/>
     <release version="0.2.0" date="2026-12-12"/>
     <release version="0.1.0" date="2026-12-10"/>
   </releases>

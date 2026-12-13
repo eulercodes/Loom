@@ -33,6 +33,7 @@ Notebooks hide the shape of a model. A diagram shows it but does not run. Loom i
 - **Your code, as bricks.** Write a loss, activation, layer, transformer or metric in the Code panel; it appears in the library.
 - **Build, train, inspect.** Assemble a model from layer bricks and train it with a live loss curve, or open an ONNX model and see every operator with real kernel timings.
 - **Leakage, numerics and training checks.** Fast offline rules on every pipeline; an LLM adds a deeper review with concrete suggestions.
+- **Edit without fear.** Undo/redo for every change, copy/paste/duplicate, tidy layout, and a prompt before you lose unsaved work.
 - **Replay, export, share.** Saved pipelines keep their last run and replay at any pace, even without Python. Export a readable script. Open files in the [web viewer](https://eulercodes.github.io/loom/#viewer).
 - **Native builds.** Qt 6 and C++17 on Linux, Windows and macOS.
 
@@ -73,6 +74,25 @@ ctest --test-dir build --output-on-failure
 3. Choose **File > Examples > Leaky pipeline** and press **Run**. Watch the flow, read the **Timeline**, then open **Insights** for the leakage finding.
 4. Open **Clean pipeline** and compare: the scaler is fitted after the split and reused on the test data through an *object* connection.
 5. Press **Run > Replay last run** to watch it again in slow motion. Build your own: search for `random forest`, drag it in, connect, run.
+
+## Editing
+
+| Action | Shortcut (canvas focused) |
+|---|---|
+| Undo / Redo | Ctrl+Z / Ctrl+Shift+Z or Ctrl+Y |
+| Copy / Paste / Duplicate | Ctrl+C / Ctrl+V / Ctrl+D |
+| Select all | Ctrl+A (drag on empty canvas to box-select) |
+| Delete | Delete or Backspace |
+| Tidy layout | Ctrl+L |
+| Pan / zoom | middle-drag / scroll wheel |
+
+Every change is undoable, and the Edit menu says what: *Undo Delete*, *Undo Edit test_size*. Typing in one parameter field counts as one step. Copies keep parameters, connection slots and object edges, and the clipboard holds plain JSON, so you can paste into another Loom window. Shortcuts act only while the canvas has focus; in the Code panel and in text fields Ctrl+Z and Ctrl+C keep their normal meaning.
+
+The window title shows a modified marker while the pipeline differs from the file on disk (undoing back to the saved state clears it), and closing, opening or creating a pipeline asks before discarding changes.
+
+When a brick fails, Loom selects it, marks it red and opens its **Data** tab with the message and a traceback that shows only your code and the libraries it called, with your own source lines, not Loom's internals.
+
+The heat bars on bricks and in the Timeline use a dark-blue-to-yellow ramp (cividis) instead of red-green, so they stay readable with colour blindness; brighter always means a larger share of the run.
 
 ## Time every step, watch the data change
 
@@ -187,7 +207,7 @@ Environment variables: `LOOM_ENV_DIR` (virtual environment to use), `LOOM_LLM_AP
 
 ## Limits you should know about
 
-Loom is version 0.2.
+Loom is version 0.3.
 
 - **PyTorch support is verified by CI, not by the author's machine.** The model builder and trainer are exercised by `tests/python/test_torch.py` on GitHub's CPU runners. **Keras / TensorFlow training has no automated test yet.** The sklearn (`partial_fit`), custom-code, runner and ONNX paths run in the regular test suite.
 - Only **ONNX** files can be opened as models. There is no `.pt`, `.h5` or `.safetensors` import.

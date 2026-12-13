@@ -4,6 +4,24 @@ All notable changes to Loom are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-13
+
+Editing you can trust.
+
+### Added
+- **Undo / redo** for everything that changes a pipeline: adding, deleting, moving, connecting, renaming, parameter edits and code edits. Typing in one field is a single step. The menu and toolbar name the step ("Undo Delete").
+- **Copy, paste, duplicate and select all** (Ctrl+C / V / D / A). Copies keep parameters, connection slots and *object* edges, and can be pasted into another Loom window. Shortcuts only act while the canvas has focus, so they never steal Ctrl+Z or Ctrl+C from text fields.
+- **Tidy layout** (Ctrl+L): a layered left-to-right layout that keeps the graph where it was. Undoable.
+- **Unsaved-changes protection.** The title shows a modified marker, and closing, opening, creating a pipeline or opening a model asks first. Undoing back to the saved state clears the marker.
+- **Failed bricks explain themselves.** The failing brick is selected and marked, the Inspector opens its Data tab with the message and a traceback that shows only your code (including your source lines), not Loom's internals.
+- **Colour-blind-safe heat ramp** (dark blue to bright yellow, based on cividis) for the node heat bars and the Timeline share bars. Brightness rises steadily, so it also works without colour.
+- GUI integration tests (a real `MainWindow`, offscreen) in `ctest`.
+
+### Changed
+- The UI is built as a library (`loom_ui`) so it can be tested; behaviour is unchanged.
+- The Inspector reports which parameter changed (`edited(nodeId, param)`).
+- A run's stale results for a removed brick are dropped, so a new brick can never inherit them.
+
 ## [0.2.0] - 2026-12-12
 
 ### Added
@@ -40,6 +58,7 @@ First public release.
 - Web viewer on GitHub Pages that replays saved runs and runs the leakage check in the browser.
 - CI for all three platforms, release packaging (AppImage, Windows installer and zip, macOS universal dmg).
 
-[Unreleased]: https://github.com/eulercodes/loom/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/eulercodes/loom/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/eulercodes/loom/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/eulercodes/loom/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/eulercodes/loom/releases/tag/v0.1.0
