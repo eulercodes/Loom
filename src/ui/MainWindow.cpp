@@ -2,7 +2,9 @@
 #include "SettingsDialog.h"
 #include "Theme.h"
 #include <QAction>
+#include <QClipboard>
 #include <QCloseEvent>
+#include <QGuiApplication>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDockWidget>
@@ -10,6 +12,7 @@
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QMimeData>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QSaveFile>
@@ -33,6 +36,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     m_lib.loadCache();
     buildUi();
     buildActions();
+    connect(&m_history, &History::changed, this, [this] {
+        updateEditActions();
+        updateTitle();
+    });
+    m_history.reset(m_graph.toJson());
 
     connect(&m_introspector, &Introspector::scanned, this,
             [this](const QString &pkg, const QVector<BrickSpec> &bricks, const QString &ver, const QStringList &errs) {
@@ -78,11 +86,17 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
         st.pt = p;
         enqueue(st);
     });
-    connect(&m_session, &RunSession::nodeFailed, this, [this](int id, const QString &msg) {
-        if (id > 0) m_stats[id].error = msg;
+    connect(&m_session, &RunSession::nodeFailed, this, [this](int id, const QString &msg, const QString &trace) {
+        if (id > 0) {
+            NodeStats &ns = m_stats[id];
+            ns.done = false;
+            ns.error = msg;
+            ns.preview = trace;                           // the traceback shows in the Data tab of the failed brick
+        }
         Step st{Step::Fail};
         st.a = id;
         st.msg = msg;
+        st.trace = trace;
         enqueue(st);
     });
     connect(&m_session, &RunSession::finished, this, [this](bool ok, double total) {
@@ -196,7 +210,12 @@ void MainWindow::buildUi()
         if (const BrickSpec *b = m_lib.find(id))
             m_scene->addBrick(*b, p);
     });
-    connect(m_scene, &CanvasScene::graphEdited, this, &MainWindow::afterGraphChange);
+    connect(m_scene, &CanvasScene::graphEdited, this, [this](const QString &what) {
+        reapplyVisuals();                                  // edits may rebuild the scene
+        commitEdit(what);
+        afterGraphChange();
+    });
+    connect(m_scene, &CanvasScene::nodesMoved, this, [this] { commitEdit("Move"); });
     connect(m_scene, &CanvasScene::nodeSelected, this, [this](int id) {
         m_selected = id;
         m_inspector->show(&m_graph, id, &m_shown);
@@ -205,10 +224,12 @@ void MainWindow::buildUi()
     connect(m_code, &CodePanel::codeEdited, this, [this](const QString &code) {
         m_graph.customCode = code;
         m_codeDebounce.start();
-        updateTitle();
+        commitEdit("Edit code", "code");
     });
     connect(m_code, &CodePanel::updateRequested, this, &MainWindow::requestCodeParse);
-    connect(m_inspector, &InspectorPanel::edited, this, [this] { updateTitle(); });
+    connect(m_inspector, &InspectorPanel::edited, this, [this](int id, const QString &param) {
+        commitEdit("Edit " + param, QString("p:%1:%2").arg(id).arg(param));     // typing in one field is one undo step
+    });
     connect(m_envPanel, &EnvPanel::scanRequested, this, &MainWindow::scan);
     connect(m_envPanel, &EnvPanel::environmentChanged, this, &MainWindow::onEnvChanged);
     connect(m_insights, &InsightsPanel::analyzeRequested, this, &MainWindow::analyze);
@@ -251,6 +272,30 @@ void MainWindow::buildActions()
     file->addSeparator();
     add(file, "&Quit", [this] { close(); }, QKeySequence::Quit);
 
+    auto *editMenu = menuBar()->addMenu("&Edit");
+    // These shortcuts only fire while the canvas has focus, so they never steal Ctrl+Z / C / V from text fields.
+    auto editAction = [&](const QString &text, auto slot, const QList<QKeySequence> &keys = {}) {
+        auto *a = new QAction(text, this);
+        a->setShortcuts(keys);
+        a->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        m_view->addAction(a);
+        editMenu->addAction(a);
+        connect(a, &QAction::triggered, this, slot);
+        return a;
+    };
+    m_actUndo = editAction("Undo", [this] { undo(); }, {QKeySequence(Qt::CTRL | Qt::Key_Z)});
+    m_actRedo = editAction("Redo", [this] { redo(); }, {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), QKeySequence(Qt::CTRL | Qt::Key_Y)});
+    editMenu->addSeparator();
+    editAction("Copy", [this] { copySelection(); }, {QKeySequence(Qt::CTRL | Qt::Key_C)});
+    editAction("Paste", [this] { pasteClipboard(); }, {QKeySequence(Qt::CTRL | Qt::Key_V)});
+    editAction("Duplicate", [this] { duplicateSelection(); }, {QKeySequence(Qt::CTRL | Qt::Key_D)});
+    editAction("Delete", [this] { m_scene->deleteSelection(); });
+    editMenu->addSeparator();
+    editAction("Select all", [this] { selectAll(); }, {QKeySequence(Qt::CTRL | Qt::Key_A)});
+    auto *tidy = editMenu->addAction("Tidy layout", this, [this] { tidyLayout(); });
+    tidy->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_L));
+    updateEditActions();
+
     auto *runMenu = menuBar()->addMenu("&Run");
     m_actRun = add(runMenu, "&Run pipeline", [this] { run(); }, QKeySequence(Qt::CTRL | Qt::Key_R));
     m_actStop = add(runMenu, "&Stop", [this] { m_session.stop(); m_queue.clear(); m_player.stop(); m_actRun->setEnabled(true); m_actStop->setEnabled(false); },
@@ -272,6 +317,9 @@ void MainWindow::buildActions()
     tb->addAction(aNew);
     tb->addAction(aOpen);
     tb->addAction(aSave);
+    tb->addSeparator();
+    tb->addAction(m_actUndo);
+    tb->addAction(m_actRedo);
     tb->addSeparator();
     tb->addAction(m_actRun);
     tb->addAction(m_actStop);
@@ -304,7 +352,8 @@ void MainWindow::updateHint() { m_hint->setVisible(m_graph.nodes().isEmpty()); m
 
 void MainWindow::updateTitle()
 {
-    setWindowTitle(QString("%1 — Loom").arg(m_path.isEmpty() ? "Untitled" : QFileInfo(m_path).fileName()));
+    setWindowTitle(QString("%1[*] — Loom").arg(m_path.isEmpty() ? "Untitled" : QFileInfo(m_path).fileName()));
+    setWindowModified(!m_history.isClean());
 }
 
 void MainWindow::afterGraphChange()
@@ -315,8 +364,7 @@ void MainWindow::afterGraphChange()
 
 void MainWindow::newGraph()
 {
-    if (!m_graph.nodes().isEmpty() &&
-        QMessageBox::question(this, "New pipeline", "Discard the current pipeline?") != QMessageBox::Yes)
+    if (!maybeSave())
         return;
     m_graph.clear();
     m_stats.clear();
@@ -327,11 +375,30 @@ void MainWindow::newGraph()
     m_lib.removePackage("custom");
     m_timeline->clear();
     m_clock->setText("  ⏱ –  ");
+    m_history.reset(m_graph.toJson());
     afterGraphChange();
+}
+
+bool MainWindow::maybeSave()
+{
+    if (m_history.isClean())
+        return true;
+    QMessageBox box(QMessageBox::Question, "Unsaved changes",
+                    QString("Save changes to %1?").arg(m_path.isEmpty() ? "this pipeline" : QFileInfo(m_path).fileName()),
+                    QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, this);
+    box.setDefaultButton(QMessageBox::Save);
+    box.setInformativeText("Your changes will be lost if you don't save them.");
+    switch (box.exec()) {
+    case QMessageBox::Save: return saveGraph(false);
+    case QMessageBox::Discard: return true;
+    default: return false;
+    }
 }
 
 void MainWindow::openGraph()
 {
+    if (!maybeSave())
+        return;
     const QString p = QFileDialog::getOpenFileName(this, "Open pipeline", QString(), "Loom graph (*.json)");
     if (!p.isEmpty())
         loadFile(p);
@@ -339,6 +406,8 @@ void MainWindow::openGraph()
 
 void MainWindow::loadFile(const QString &path)
 {
+    if (!maybeSave())
+        return;
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly)) {
         QMessageBox::warning(this, "Open", "Cannot read " + path);
@@ -383,11 +452,15 @@ void MainWindow::loadGraphObject(const QJsonObject &o, const QString &path)
     m_insights->setFindings(currentFindings());
     refreshTimeline();
     m_inspector->show(&m_graph, 0, &m_shown);
+    m_history.reset(m_graph.toJson());              // a freshly opened pipeline is the clean baseline
+    m_pasteCount = 0;
     afterGraphChange();
 }
 
 void MainWindow::openModel()
 {
+    if (!maybeSave())
+        return;
     if (!m_venv.exists()) {
         QMessageBox::information(this, "Open model", "Create a Python environment first (Environment tab). ONNX support is installed into it on demand.");
         return;
@@ -471,6 +544,7 @@ bool MainWindow::saveGraph(bool saveAs)
     f.write(QJsonDocument(doc).toJson());
     f.commit();
     m_path = p;
+    m_history.markClean();
     updateTitle();
     statusBar()->showMessage("Saved " + p, 4000);
     return true;
@@ -616,6 +690,147 @@ void MainWindow::applyHeat()
             n->setHeat(maxMs > 0 ? it.value().ms / maxMs : 0);
 }
 
+void MainWindow::commitEdit(const QString &what, const QString &mergeKey)
+{
+    pruneStats();
+    m_history.commit(m_graph.toJson(), what, mergeKey);
+}
+
+void MainWindow::pruneStats()
+{
+    for (auto *m : {&m_stats, &m_shown})
+        for (auto it = m->begin(); it != m->end();)
+            it = m_graph.node(it.key()) ? std::next(it) : m->erase(it);
+}
+
+void MainWindow::reapplyVisuals()
+{
+    for (auto it = m_shown.begin(); it != m_shown.end(); ++it)
+        if (NodeItem *n = m_scene->nodeItem(it.key())) {
+            if (!it->error.isEmpty()) {
+                n->setError(it->error);
+                continue;
+            }
+            n->setState(NodeItem::Done);
+            n->setStats(it.value());
+            for (const Edge &e : m_graph.outputsOf(it.key()))
+                if (EdgeItem *ei = m_scene->edgeItemById(e.id))
+                    ei->setLabel(e.slot >= 0 ? QString() : (it->shape.isEmpty() ? it->type : it->shape));
+        }
+    applyHeat();
+}
+
+void MainWindow::restoreSnapshot(const QJsonObject &snap)
+{
+    m_graph = Graph::fromJson(snap);
+    pruneStats();
+    m_scene->rebuild();                                    // clears the selection, which also resets the Inspector
+    reapplyVisuals();
+    if (m_code->code() != m_graph.customCode) {
+        m_code->setCode(m_graph.customCode);
+        requestCodeParse();
+    }
+    refreshTimeline();
+    afterGraphChange();
+}
+
+void MainWindow::undo()
+{
+    if (!m_history.canUndo())
+        return;
+    const QString what = m_history.undoText();
+    restoreSnapshot(m_history.undo());
+    statusBar()->showMessage("Undid: " + what, 3000);
+}
+
+void MainWindow::redo()
+{
+    if (!m_history.canRedo())
+        return;
+    const QString what = m_history.redoText();
+    restoreSnapshot(m_history.redo());
+    statusBar()->showMessage("Redid: " + what, 3000);
+}
+
+void MainWindow::updateEditActions()
+{
+    if (!m_actUndo)
+        return;
+    m_actUndo->setEnabled(m_history.canUndo());
+    m_actRedo->setEnabled(m_history.canRedo());
+    m_actUndo->setText(m_history.canUndo() ? "Undo " + m_history.undoText() : QString("Undo"));
+    m_actRedo->setText(m_history.canRedo() ? "Redo " + m_history.redoText() : QString("Redo"));
+}
+
+void MainWindow::selectNodes(const QVector<int> &ids)
+{
+    m_scene->clearSelection();
+    for (int id : ids)
+        if (NodeItem *n = m_scene->nodeItem(id))
+            n->setSelected(true);
+}
+
+void MainWindow::selectAll() { m_scene->selectAllNodes(); }
+
+void MainWindow::copySelection()
+{
+    const QVector<int> ids = m_scene->selectedNodeIds();
+    if (ids.isEmpty())
+        return;
+    const QByteArray json = QJsonDocument(m_graph.subgraph(ids)).toJson(QJsonDocument::Compact);
+    auto *mime = new QMimeData;                            // plain text too, so it can be pasted into an editor or a chat
+    mime->setData("application/x-loom-clipboard", json);
+    mime->setText(QString::fromUtf8(json));
+    QGuiApplication::clipboard()->setMimeData(mime);
+    m_pasteCount = 0;
+    statusBar()->showMessage(QString("Copied %1 brick%2").arg(ids.size()).arg(ids.size() == 1 ? "" : "s"), 3000);
+}
+
+void MainWindow::pasteClipboard()
+{
+    const QMimeData *mime = QGuiApplication::clipboard()->mimeData();
+    if (!mime)
+        return;
+    const QByteArray raw = mime->hasFormat("application/x-loom-clipboard") ? mime->data("application/x-loom-clipboard") : mime->text().toUtf8();
+    const QJsonObject sub = QJsonDocument::fromJson(raw).object();
+    if (sub["format"].toString() != "loom-clipboard" || sub["nodes"].toArray().isEmpty())
+        return;
+    const QVector<int> ids = m_graph.paste(sub, QPointF(40, 40) * ++m_pasteCount);
+    m_scene->rebuild();
+    reapplyVisuals();
+    selectNodes(ids);
+    commitEdit(ids.size() == 1 ? "Paste brick" : "Paste bricks");
+    afterGraphChange();
+}
+
+void MainWindow::duplicateSelection()
+{
+    const QVector<int> ids = m_scene->selectedNodeIds();
+    if (ids.isEmpty())
+        return;
+    const QVector<int> created = m_graph.paste(m_graph.subgraph(ids), QPointF(40, 40));
+    m_scene->rebuild();
+    reapplyVisuals();
+    selectNodes(created);
+    commitEdit("Duplicate");
+    afterGraphChange();
+}
+
+void MainWindow::tidyLayout()
+{
+    if (m_graph.nodes().isEmpty())
+        return;
+    if (!m_graph.autoLayout()) {
+        statusBar()->showMessage("Cannot tidy a graph that contains a cycle.", 5000);
+        return;
+    }
+    for (const Node &n : m_graph.nodes())
+        if (NodeItem *item = m_scene->nodeItem(n.id))
+            item->setPos(n.pos);                           // also re-routes the connected edges
+    commitEdit("Tidy layout");
+    fitView();
+}
+
 void MainWindow::showPanel(const QString &name)
 {
     if (name == "data") {                                  // the Data tab of the Inspector
@@ -704,10 +919,20 @@ void MainWindow::applyStep(const Step &s)
         break;
     }
     case Step::Fail:
-        if (NodeItem *n = m_scene->nodeItem(s.a))
-            n->setState(NodeItem::Failed);
-        m_runLog->appendPlainText("Error in brick #" + QString::number(s.a) + ": " + s.msg);
-        statusBar()->showMessage("Run failed: " + s.msg, 10000);
+        m_runLog->appendPlainText((s.a > 0 ? "Error in " + m_graph.node(s.a)->title : QString("Error")) + ": " + s.msg);
+        if (!s.trace.isEmpty())
+            m_runLog->appendPlainText(s.trace);
+        statusBar()->showMessage("Run failed: " + s.msg, 12000);
+        if (s.a > 0 && m_scene->nodeItem(s.a)) {
+            m_shown[s.a] = m_stats[s.a];
+            m_scene->nodeItem(s.a)->setError(s.msg);
+            selectNode(s.a);                                 // take the user to the brick that failed...
+            m_dockInspector->raise();
+            m_inspector->show(&m_graph, s.a, &m_shown);
+            m_inspector->showTab(1);                         // ...and show the message and traceback
+        } else {
+            m_dockLog->raise();
+        }
         break;
     case Step::End: {
         emit runFinished();
@@ -772,6 +997,10 @@ void MainWindow::showAbout()
 
 void MainWindow::closeEvent(QCloseEvent *e)
 {
+    if (!maybeSave()) {
+        e->ignore();
+        return;
+    }
     m_session.stop();
     QSettings s;
     s.setValue("ui/geometry", saveGeometry());

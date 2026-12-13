@@ -25,7 +25,7 @@ Dispatch rules for a brick given the outputs of its upstream bricks (inputs):
 An edge may carry "slot": an int picks inputs[slot] of a tuple/list output; "obj" passes the fitted
 object (or the function itself) instead of the transformed data.
 """
-import ast, importlib, json, sys, time, traceback, types
+import ast, importlib, json, linecache, sys, time, traceback, types
 
 OBJECTS = {}   # node id -> fitted / constructed object (or function) for "obj" edges
 
@@ -202,7 +202,18 @@ def load_custom(code):
     """Executes the user's custom code as the importable module `loom_custom`."""
     mod = types.ModuleType("loom_custom")
     sys.modules["loom_custom"] = mod
+    # let tracebacks show the user's own source lines
+    linecache.cache["<loom custom code>"] = (len(code), None, code.splitlines(True), "<loom custom code>")
     exec(compile(code, "<loom custom code>", "exec"), mod.__dict__)
+
+
+def user_trace(exc):
+    """A traceback without Loom's own frames: only the user's code and the libraries it called."""
+    frames = [f for f in traceback.extract_tb(exc.__traceback__) if not f.filename.endswith("runner.py")]
+    if not frames:                                    # the failure is inside the runner itself: show everything
+        return traceback.format_exc(limit=6)
+    return "".join(["Traceback (most recent call last):\n"] + traceback.format_list(frames[-10:])
+                   + traceback.format_exception_only(type(exc), exc))
 
 
 def pick(value, slot, src):
@@ -518,7 +529,7 @@ def main():
         try:
             load_custom(graph["custom_code"])
         except BaseException as exc:  # noqa: BLE001
-            emit(event="error", id=None, message=f"custom code: {type(exc).__name__}: {exc}", trace=traceback.format_exc(limit=3))
+            emit(event="error", id=None, message=f"custom code: {type(exc).__name__}: {exc}", trace=user_trace(exc))
             return 1
     try:
         order = toposort(graph["nodes"], edges)
@@ -557,7 +568,7 @@ def main():
             else:
                 out = run_node(node, inputs)
         except BaseException as exc:  # noqa: BLE001
-            emit(event="error", id=nid, message=f"{type(exc).__name__}: {exc}", trace=traceback.format_exc(limit=4))
+            emit(event="error", id=nid, message=f"{type(exc).__name__}: {exc}", trace=user_trace(exc))
             return 1
         ms = (time.perf_counter() - t0) * 1000.0
         results[nid] = out

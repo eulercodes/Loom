@@ -238,7 +238,7 @@ void RunSession::handleLine(const QByteArray &line)
         emit progress(o["id"].toInt(), p);
     } else if (ev == "error") {
         m_failed = true;
-        emit nodeFailed(o["id"].isNull() ? -1 : o["id"].toInt(), o["message"].toString());
+        emit nodeFailed(o["id"].isNull() ? -1 : o["id"].toInt(), o["message"].toString(), o["trace"].toString());
         if (o.contains("trace"))
             emit log(o["trace"].toString());
         emit finished(false, m_total);

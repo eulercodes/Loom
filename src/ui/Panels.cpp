@@ -320,7 +320,7 @@ void InspectorPanel::show(Graph *g, int id, const QMap<int, NodeStats> *stats)
     const NodeStats *st = nullptr;
     if (n && stats) {
         auto it = stats->constFind(id);
-        if (it != stats->constEnd() && (it->done || !it->loss.isEmpty()))
+        if (it != stats->constEnd() && (it->done || !it->loss.isEmpty() || !it->error.isEmpty()))
             st = &it.value();
     }
     m_hist->setStats(st);
@@ -354,7 +354,7 @@ void InspectorPanel::show(Graph *g, int id, const QMap<int, NodeStats> *stats)
                     nn->params.remove(name);
                 else
                     nn->params[name] = v;
-                emit edited();
+                emit edited(nid, name);
             }
         });
         form->addRow(p.required ? p.name + " *" : p.name, edit);
@@ -368,7 +368,10 @@ void InspectorPanel::show(Graph *g, int id, const QMap<int, NodeStats> *stats)
     m_tabs->setTabEnabled(1, st != nullptr);
     if (st) {
         QStringList parts;
-        parts << QString("<b>%1</b>").arg((st->shape.isEmpty() ? st->type : st->shape).toHtmlEscaped());
+        if (!st->error.isEmpty())
+            parts << QString("<b style='color:#F0626B'>Failed: %1</b>").arg(st->error.toHtmlEscaped());
+        else
+            parts << QString("<b>%1</b>").arg((st->shape.isEmpty() ? st->type : st->shape).toHtmlEscaped());
         if (!st->dtype.isEmpty())
             parts << st->dtype;
         if (st->bytes >= 0)

@@ -56,7 +56,7 @@ signals:
     void nodeStarted(int id);
     void nodeDone(int id, const loom::NodeStats &stats);
     void progress(int id, const loom::TrainPoint &point);
-    void nodeFailed(int id, const QString &message);
+    void nodeFailed(int id, const QString &message, const QString &trace);
     void finished(bool ok, double totalMs);
     void log(const QString &line);
 

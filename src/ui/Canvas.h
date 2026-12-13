@@ -27,6 +27,7 @@ public:
     void setProgress(const QString &t) { m_progress = t; update(); }
     void setSubtitle(const QString &t) { m_sub = t; update(); }
     void setFlagged(bool f) { m_flagged = f; update(); }
+    void setError(const QString &message);          // failed state with the message in the tooltip
     void reset();
     void tick(qreal dt);
     QPointF inPort() const { return mapToScene(0, H / 2); }
@@ -87,10 +88,13 @@ public:
     QList<EdgeItem *> edgesOf(int id) const;
     void resetVisuals();
     void deleteSelection();
+    QVector<int> selectedNodeIds() const;
+    void selectAllNodes();
 
 signals:
     void nodeSelected(int id);                   // 0 when none
-    void graphEdited();
+    void graphEdited(const QString &what);       // `what` becomes the undo label
+    void nodesMoved();
 
 protected:
     void drawBackground(QPainter *p, const QRectF &r) override;
@@ -108,6 +112,7 @@ private:
     Graph *m_graph;
     QMap<int, NodeItem *> m_nodes;
     QList<EdgeItem *> m_edges;
+    QMap<int, QPointF> m_pressPos;               // positions at mouse press, to detect a finished move
     NodeItem *m_dragFrom = nullptr;
     QGraphicsPathItem *m_temp = nullptr;
     QTimer m_anim;

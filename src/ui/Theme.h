@@ -20,5 +20,8 @@ inline const QColor danger{0xF0, 0x62, 0x6B};
 } // namespace palette
 
 QColor categoryColor(const QString &category);
+// Sequential ramp for "how much of the run": dark blue (little) to bright yellow (most). Based on the cividis
+// palette, which stays distinguishable with every common kind of colour blindness (red-green ramps do not).
+QColor heatColor(double t);
 void applyTheme(QApplication &app);
 } // namespace loom

@@ -50,11 +50,20 @@ public:
     QJsonObject meta;                // {"model": {...}} when this graph is a model view (ONNX)
     bool isModelView() const { return meta.contains("model"); }
 
+    // Copy/paste: the selected nodes and the edges between them.
+    QJsonObject subgraph(const QVector<int> &ids) const;
+    QVector<int> paste(const QJsonObject &sub, QPointF offset);       // adds copies with fresh ids; returns them
+
+    // Layered left-to-right layout (longest-path columns, barycentre ordering). Keeps the overall centre.
+    // Returns false for cyclic graphs, which are left alone.
+    bool autoLayout(double columnGap = 250, double rowGap = 110);
+
     QJsonObject toJson() const;
     static Graph fromJson(const QJsonObject &o);
     QString toPython() const;                    // readable script mirroring runner.py
 
 private:
+    static Node nodeFromJson(const QJsonObject &no);
     QMap<int, Node> m_nodes;
     QVector<Edge> m_edges;
     int m_nextId = 1;

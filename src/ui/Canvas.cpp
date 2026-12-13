@@ -10,6 +10,7 @@
 #include <QPainterPathStroker>
 #include <QStyleOptionGraphicsItem>
 #include <QWheelEvent>
+#include <algorithm>
 #include <cmath>
 
 namespace loom {
@@ -37,6 +38,14 @@ void NodeItem::setStats(const NodeStats &s)
     setToolTip(toolTip().section("\n\nRan:", 0, 0) +
                QString("\n\nRan: %1 → %2 %3, %4").arg(fmtMs(s.ms), s.type, s.shape,
                                                        s.bytes >= 0 ? QString("%1 KB").arg(s.bytes / 1024) : "size n/a"));
+}
+
+void NodeItem::setError(const QString &message)
+{
+    m_state = Failed;
+    m_badge = "failed: " + message.left(60);
+    setToolTip(toolTip().section("\n\nRan:", 0, 0).section("\n\nError:", 0, 0) + "\n\nError: " + message);
+    update();
 }
 
 void NodeItem::reset()
@@ -100,8 +109,7 @@ void NodeItem::paint(QPainter *p, const QStyleOptionGraphicsItem *, QWidget *)
     hc.setAlphaF(0.92);
     p->fillRect(QRectF(0, 0, W, 26), hc);
     if (m_heat > 0.01) {                         // runtime share as a bar along the bottom edge
-        QColor hot = QColor::fromHsvF(qBound(0.0, 0.33 * (1 - m_heat), 0.33), 0.75, 0.95);
-        p->fillRect(QRectF(0, H - 5, W * qMax(0.04, m_heat), 5), hot);
+        p->fillRect(QRectF(0, H - 5, W * qMax(0.04, m_heat), 5), heatColor(m_heat));
     }
     p->restore();
 
@@ -304,7 +312,7 @@ int CanvasScene::addBrick(const BrickSpec &spec, const QPointF &pos)
 {
     const int id = m_graph->addNode(spec, pos);
     createNodeItem(*m_graph->node(id))->setSelected(true);
-    emit graphEdited();
+    emit graphEdited("Add brick");
     return id;
 }
 
@@ -378,7 +386,7 @@ void CanvasScene::deleteSelection()
     }
     if (changed) {
         rebuild();
-        emit graphEdited();
+        emit graphEdited("Delete");
     }
 }
 
@@ -410,6 +418,10 @@ void CanvasScene::mousePressEvent(QGraphicsSceneMouseEvent *e)
         }
     }
     QGraphicsScene::mousePressEvent(e);
+    m_pressPos.clear();                           // remember where the selected bricks started
+    for (QGraphicsItem *it : selectedItems())
+        if (auto *n = dynamic_cast<NodeItem *>(it))
+            m_pressPos[n->nodeId()] = n->pos();
 }
 
 void CanvasScene::mouseMoveEvent(QGraphicsSceneMouseEvent *e)
@@ -439,13 +451,36 @@ void CanvasScene::mouseReleaseEvent(QGraphicsSceneMouseEvent *e)
             if (m_graph->addEdge(m_dragFrom->nodeId(), target->nodeId())) {
                 createEdgeItem(m_graph->edges().last());
                 syncSlots();
-                emit graphEdited();
+                emit graphEdited("Connect bricks");
             }
         }
         m_dragFrom = nullptr;
         return;
     }
     QGraphicsScene::mouseReleaseEvent(e);
+    bool moved = false;
+    for (auto it = m_pressPos.begin(); it != m_pressPos.end(); ++it)
+        if (NodeItem *n = m_nodes.value(it.key()))
+            moved |= QLineF(it.value(), n->pos()).length() > 0.5;
+    m_pressPos.clear();
+    if (moved)
+        emit nodesMoved();
+}
+
+QVector<int> CanvasScene::selectedNodeIds() const
+{
+    QVector<int> ids;
+    for (QGraphicsItem *it : selectedItems())
+        if (auto *n = dynamic_cast<NodeItem *>(it))
+            ids << n->nodeId();
+    std::sort(ids.begin(), ids.end());
+    return ids;
+}
+
+void CanvasScene::selectAllNodes()
+{
+    for (NodeItem *n : std::as_const(m_nodes))
+        n->setSelected(true);
 }
 
 void CanvasScene::contextMenuEvent(QGraphicsSceneContextMenuEvent *e)
@@ -459,7 +494,7 @@ void CanvasScene::contextMenuEvent(QGraphicsSceneContextMenuEvent *e)
         auto setSlot = [this, ed, ge](int s) {
             ge->slot = s;
             ed->setSlot(s);
-            emit graphEdited();
+            emit graphEdited("Change connection");
         };
         menu.addSection("What this edge carries");
         menu.addAction("Whole output", [=] { setSlot(-1); });
@@ -475,7 +510,7 @@ void CanvasScene::contextMenuEvent(QGraphicsSceneContextMenuEvent *e)
         menu.addAction("Disconnect", [=] {
             m_graph->removeEdge(ed->edgeId());
             rebuild();
-            emit graphEdited();
+            emit graphEdited("Disconnect");
         });
     } else if (auto *nd = dynamic_cast<NodeItem *>(hit)) {
         nd->setSelected(true);
@@ -486,7 +521,7 @@ void CanvasScene::contextMenuEvent(QGraphicsSceneContextMenuEvent *e)
             if (ok && !t.isEmpty()) {
                 gn->title = t;
                 nd->setTitle(t);
-                emit graphEdited();
+                emit graphEdited("Rename brick");
                 emit nodeSelected(nd->nodeId());
             }
         });

@@ -1,4 +1,6 @@
 #include "Graph.h"
+#include <QHash>
+#include <QRectF>
 #include <QSet>
 #include <algorithm>
 
@@ -166,40 +168,155 @@ QJsonObject Graph::toJson() const
     return o;
 }
 
+Node Graph::nodeFromJson(const QJsonObject &no)
+{
+    Node n;
+    n.id = no["id"].toInt();
+    n.brick = BrickSpec::fromJson(no["brick"].toObject());
+    if (n.brick.id.isEmpty()) {          // graphs written by hand / the web viewer
+        n.brick.id = no["target"].toString();
+        n.brick.kind = no["kind"].toString("class");
+        n.brick.category = no["category"].toString();
+        n.brick.package = no["package"].toString();
+        n.brick.name = n.brick.id.section('.', -1);
+    }
+    n.title = no["title"].toString(n.brick.name);
+    n.pos = QPointF(no["x"].toDouble(), no["y"].toDouble());
+    n.info = no["info"].toObject();
+    const QJsonObject ps = no["params"].toObject();
+    for (auto it = ps.begin(); it != ps.end(); ++it)
+        n.params.insert(it.key(), it.value().toString());
+    return n;
+}
+
+static int slotFromJson(const QJsonValue &v)
+{
+    return v.isString() ? -2 : (v.isNull() ? -1 : v.toInt(-1));
+}
+
 Graph Graph::fromJson(const QJsonObject &o)
 {
     Graph g;
     int maxId = 0;
     for (const auto &v : o["nodes"].toArray()) {
-        const QJsonObject no = v.toObject();
-        Node n;
-        n.id = no["id"].toInt();
-        n.brick = BrickSpec::fromJson(no["brick"].toObject());
-        if (n.brick.id.isEmpty()) {          // graphs written by hand / the web viewer
-            n.brick.id = no["target"].toString();
-            n.brick.kind = no["kind"].toString("class");
-            n.brick.category = no["category"].toString();
-            n.brick.package = no["package"].toString();
-            n.brick.name = n.brick.id.section('.', -1);
-        }
-        n.title = no["title"].toString(n.brick.name);
-        n.pos = QPointF(no["x"].toDouble(), no["y"].toDouble());
-        n.info = no["info"].toObject();
-        const QJsonObject ps = no["params"].toObject();
-        for (auto it = ps.begin(); it != ps.end(); ++it)
-            n.params.insert(it.key(), it.value().toString());
+        Node n = nodeFromJson(v.toObject());
         maxId = std::max(maxId, n.id);
         g.m_nodes.insert(n.id, n);
     }
     for (const auto &v : o["edges"].toArray()) {
         const QJsonObject eo = v.toObject();
-        g.m_edges.push_back({g.m_nextEdgeId++, eo["from"].toInt(), eo["to"].toInt(),
-                             eo["slot"].isString() ? -2 : (eo["slot"].isNull() ? -1 : eo["slot"].toInt(-1))});
+        g.m_edges.push_back({g.m_nextEdgeId++, eo["from"].toInt(), eo["to"].toInt(), slotFromJson(eo["slot"])});
     }
     g.m_nextId = maxId + 1;
     g.customCode = o["custom_code"].toString();
     g.meta = o["meta"].toObject();
     return g;
+}
+
+QJsonObject Graph::subgraph(const QVector<int> &ids) const
+{
+    const QSet<int> keep(ids.begin(), ids.end());
+    QJsonArray ns, es;
+    for (const Node &n : m_nodes)
+        if (keep.contains(n.id)) {
+            QJsonObject ps;
+            for (auto it = n.params.begin(); it != n.params.end(); ++it)
+                ps[it.key()] = it.value();
+            ns.append(QJsonObject{{"id", n.id}, {"target", n.brick.id}, {"kind", n.brick.kind}, {"title", n.title},
+                                  {"category", n.brick.category}, {"package", n.brick.package}, {"x", n.pos.x()},
+                                  {"y", n.pos.y()}, {"params", ps}, {"brick", n.brick.toJson()}, {"info", n.info}});
+        }
+    for (const Edge &e : m_edges)
+        if (keep.contains(e.from) && keep.contains(e.to)) {
+            QJsonObject eo{{"from", e.from}, {"to", e.to}};
+            if (e.slot >= 0) eo["slot"] = e.slot;
+            else if (e.slot == -2) eo["slot"] = "obj";
+            else eo["slot"] = QJsonValue(QJsonValue::Null);
+            es.append(eo);
+        }
+    return {{"format", "loom-clipboard"}, {"version", 1}, {"nodes", ns}, {"edges", es}};
+}
+
+QVector<int> Graph::paste(const QJsonObject &sub, QPointF offset)
+{
+    QHash<int, int> remap;
+    QVector<int> created;
+    for (const auto &v : sub["nodes"].toArray()) {
+        Node n = nodeFromJson(v.toObject());
+        const int oldId = n.id;
+        n.id = m_nextId++;
+        n.pos += offset;
+        remap.insert(oldId, n.id);
+        m_nodes.insert(n.id, n);
+        created << n.id;
+    }
+    for (const auto &v : sub["edges"].toArray()) {
+        const QJsonObject eo = v.toObject();
+        if (!remap.contains(eo["from"].toInt()) || !remap.contains(eo["to"].toInt()))
+            continue;
+        m_edges.push_back({m_nextEdgeId++, remap[eo["from"].toInt()], remap[eo["to"].toInt()], slotFromJson(eo["slot"])});
+    }
+    return created;
+}
+
+bool Graph::autoLayout(double columnGap, double rowGap)
+{
+    bool ok = false;
+    const QVector<int> order = topoOrder(&ok);
+    if (!ok || m_nodes.isEmpty())
+        return ok;
+    QHash<int, int> depth;
+    for (int id : order) {
+        int d = 0;
+        for (const Edge &e : m_edges)
+            if (e.to == id)
+                d = std::max(d, depth.value(e.from) + 1);
+        depth[id] = d;
+    }
+    QMap<int, QVector<int>> cols;
+    for (int id : order)
+        cols[depth[id]].push_back(id);
+    for (auto &c : cols)                                          // start from the current vertical order
+        std::stable_sort(c.begin(), c.end(), [&](int a, int b) { return m_nodes[a].pos.y() < m_nodes[b].pos.y(); });
+    QHash<int, double> row;                                       // barycentre ordering to reduce crossings
+    for (int pass = 0; pass < 3; ++pass)
+        for (auto it = cols.begin(); it != cols.end(); ++it) {
+            QVector<int> &c = it.value();
+            for (int k = 0; k < c.size(); ++k)
+                row[c[k]] = k;
+            if (it == cols.begin())
+                continue;
+            QHash<int, double> bary;
+            for (int id : c) {
+                double sum = 0;
+                int n = 0;
+                for (const Edge &e : m_edges)
+                    if (e.to == id) {
+                        sum += row.value(e.from);
+                        ++n;
+                    }
+                bary[id] = n ? sum / n : row.value(id);
+            }
+            std::stable_sort(c.begin(), c.end(), [&](int a, int b) { return bary[a] < bary[b]; });
+            for (int k = 0; k < c.size(); ++k)
+                row[c[k]] = k;
+        }
+    QRectF before, after;
+    bool first = true;
+    QHash<int, QPointF> target;
+    for (auto it = cols.begin(); it != cols.end(); ++it)
+        for (int k = 0; k < it.value().size(); ++k) {
+            const int id = it.value()[k];
+            target[id] = QPointF(it.key() * columnGap, (k - (it.value().size() - 1) / 2.0) * rowGap);
+            const QRectF b(m_nodes[id].pos, QSizeF(1, 1)), a(target[id], QSizeF(1, 1));
+            before = first ? b : before.united(b);
+            after = first ? a : after.united(a);
+            first = false;
+        }
+    const QPointF shift = before.center() - after.center();      // do not make the graph jump across the canvas
+    for (auto it = target.begin(); it != target.end(); ++it)
+        m_nodes[it.key()].pos = it.value() + shift;
+    return true;
 }
 
 QString Graph::toPython() const

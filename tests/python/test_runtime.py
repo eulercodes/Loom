@@ -117,6 +117,18 @@ class RunnerFeatures(unittest.TestCase):
         ev = json.loads(buf.getvalue())                                   # would raise on a bare NaN
         self.assertEqual((ev["loss"], ev["val_loss"], ev["nested"][1]), ("nan", "inf", "-inf"))
 
+    def test_a_failing_brick_reports_only_your_code_in_the_traceback(self):
+        code = "def boom(x=None):\n    raise ValueError('column age has 3 NaN values')\n"
+        g = graph([node(1, "loom_custom.boom"), node(2, "loom_custom.boom")], [edge(1, 2)], code)
+        ev, _, rc = run_graph(g)
+        self.assertEqual(rc, 1)
+        err = by_event(ev, "error")[0]
+        self.assertEqual(err["id"], 1)
+        self.assertIn("ValueError: column age has 3 NaN values", err["message"])
+        self.assertIn("raise ValueError('column age has 3 NaN values')", err["trace"])   # your source line is shown
+        self.assertIn("<loom custom code>", err["trace"])
+        self.assertNotIn("run_node", err["trace"])                                         # Loom's own frames are not
+
     def test_custom_code_errors_are_reported(self):
         ev, _, rc = run_graph(graph([node(1, "loom_custom.x")], [], "def x(:\n"))
         self.assertEqual(rc, 1)

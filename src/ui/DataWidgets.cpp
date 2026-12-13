@@ -175,9 +175,9 @@ public:
         p->setBrush(palette::line);
         p->setPen(Qt::NoPen);
         p->drawRoundedRect(r, 3, 3);
-        p->setBrush(QColor::fromHsvF(qBound(0.0, 0.33 * (1 - heat), 0.33), 0.7, 0.92));
+        p->setBrush(heatColor(heat));
         p->drawRoundedRect(QRectF(r.left(), r.top(), qMax(3.0, r.width() * share), r.height()), 3, 3);
-        p->setPen(palette::text);
+        p->setPen(heat > 0.55 ? palette::bg : palette::text);       // keep the label readable on the bright end of the ramp
         QFont f = opt.font;
         f.setPointSizeF(8);
         p->setFont(f);

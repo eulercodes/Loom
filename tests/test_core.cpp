@@ -1,5 +1,6 @@
 #include "core/Analyzer.h"
 #include "core/Graph.h"
+#include "core/History.h"
 #include "core/BrickLibrary.h"
 #include "core/LlmClient.h"
 #include "core/VenvManager.h"
@@ -409,6 +410,187 @@ private slots:
         lib.addPackage("custom", {brick("loom_custom.f", "Custom", "function", {})}, "", false);
         QVERIFY(lib.find("loom_custom.f"));
         QVERIFY(!QFile::exists(tmp.path() + "/.loom/custom.json"));
+    }
+
+    // ───────────── 0.3: history, copy/paste, tidy layout ─────────────
+    static QJsonObject snap(int v) { return QJsonObject{{"v", v}}; }
+
+    void historyUndoRedoWalksSnapshots()
+    {
+        History h;
+        h.reset(snap(0));
+        QVERIFY(!h.canUndo() && !h.canRedo());
+        QVERIFY(h.commit(snap(1), "one"));
+        QVERIFY(h.commit(snap(2), "two"));
+        QVERIFY(!h.commit(snap(2), "no-op"));                       // unchanged state is not a step
+        QCOMPARE(h.steps(), 2);
+        QCOMPARE(h.undoText(), QString("two"));
+        QCOMPARE(h.undo()["v"].toInt(), 1);
+        QCOMPARE(h.redoText(), QString("two"));
+        QCOMPARE(h.undo()["v"].toInt(), 0);
+        QVERIFY(!h.canUndo());
+        QCOMPARE(h.undo()["v"].toInt(), 0);                         // undo at the start is harmless
+        QCOMPARE(h.redo()["v"].toInt(), 1);
+        QCOMPARE(h.redo()["v"].toInt(), 2);
+        QVERIFY(!h.canRedo());
+    }
+
+    void historyNewEditDropsTheRedoBranch()
+    {
+        History h;
+        h.reset(snap(0));
+        h.commit(snap(1), "a");
+        h.commit(snap(2), "b");
+        h.undo();
+        h.undo();
+        QVERIFY(h.canRedo());
+        h.commit(snap(9), "c");
+        QVERIFY(!h.canRedo());
+        QCOMPARE(h.undo()["v"].toInt(), 0);
+    }
+
+    void historyMergesTypingIntoOneStep()
+    {
+        History h;
+        h.reset(snap(0));
+        h.commit(snap(1), "type", "param:3:k");
+        h.commit(snap(2), "type", "param:3:k");
+        h.commit(snap(3), "type", "param:3:k");
+        QCOMPARE(h.steps(), 1);                                      // one undo reverts the whole typing session
+        h.commit(snap(4), "type", "param:3:other");                  // another field: a new step
+        QCOMPARE(h.steps(), 2);
+        QCOMPARE(h.undo()["v"].toInt(), 3);
+        QCOMPARE(h.undo()["v"].toInt(), 0);
+    }
+
+    void historyTracksTheSavedState()
+    {
+        History h;
+        h.reset(snap(0));
+        QVERIFY(h.isClean());
+        h.commit(snap(1), "edit", "k");
+        QVERIFY(!h.isClean());
+        h.markClean();
+        QVERIFY(h.isClean());
+        h.commit(snap(2), "edit", "k");                              // must NOT merge into the saved state
+        QCOMPARE(h.steps(), 2);
+        QVERIFY(!h.isClean());
+        h.undo();
+        QVERIFY(h.isClean());                                        // back to exactly what is on disk
+        h.undo();
+        QVERIFY(!h.isClean());
+        h.redo();
+        QVERIFY(h.isClean());
+        h.redo();                                                    // at state 2
+        h.markClean();                                               // ...and save it
+        h.undo();
+        h.commit(snap(7), "branch");                                 // the saved state dies with the redo branch
+        QVERIFY(!h.isClean());
+        h.undo();
+        QVERIFY(!h.isClean());                                       // nothing on this timeline matches the disk
+        h.redo();
+        QVERIFY(!h.isClean());
+    }
+
+    void historyBranchingFromTheSavedStateStaysReachable()
+    {
+        History h;
+        h.reset(snap(0));
+        h.commit(snap(1), "a");
+        h.markClean();
+        h.commit(snap(2), "b");
+        h.undo();
+        h.commit(snap(7), "branch");
+        QVERIFY(!h.isClean());
+        h.undo();
+        QVERIFY(h.isClean());                                        // the saved snapshot is still below the branch
+    }
+
+    void historyHasABoundedMemory()
+    {
+        History h(nullptr, 5);
+        h.reset(snap(0));
+        for (int i = 1; i <= 20; ++i)
+            h.commit(snap(i), "x");
+        QVERIFY(h.steps() <= 4);
+        int n = 0;
+        while (h.canUndo()) { h.undo(); ++n; }
+        QCOMPARE(n, h.steps());
+        QVERIFY(h.current()["v"].toInt() >= 16);                     // the oldest steps were dropped, not the newest
+    }
+
+    void copyPasteKeepsEdgesSlotsAndParamsWithFreshIds()
+    {
+        Graph g = loadExample("clean_pipeline.loom.json");
+        const int before = g.nodes().size(), edgesBefore = g.edges().size();
+        const QVector<int> picked = {2, 3, 4};                       // split, scaler, transform
+        const QJsonObject clip = g.subgraph(picked);
+        QCOMPARE(clip["nodes"].toArray().size(), 3);
+        int inner = 0;
+        for (const Edge &e : g.edges())
+            inner += picked.contains(e.from) && picked.contains(e.to);
+        QCOMPARE(clip["edges"].toArray().size(), inner);             // only edges between the copied nodes
+        const QVector<int> created = g.paste(clip, QPointF(40, 40));
+        QCOMPARE(g.nodes().size(), before + 3);
+        QCOMPARE(g.edges().size(), edgesBefore + inner);
+        for (int id : created)
+            QVERIFY(!picked.contains(id));
+        QCOMPARE(g.node(created[0])->params["test_size"], QString("0.25"));
+        QCOMPARE(g.node(created[0])->pos, g.node(2)->pos + QPointF(40, 40));
+        bool objSlot = false;
+        for (const Edge &e : g.edges())
+            objSlot |= e.slot == -2 && created.contains(e.from) && created.contains(e.to);
+        QVERIFY(objSlot);                                            // the "object" edge survives the copy
+        bool ok = false;
+        g.topoOrder(&ok);
+        QVERIFY(ok);
+    }
+
+    void tidyLayoutMakesEdgesPointRightAndAvoidsOverlap()
+    {
+        Graph g = loadExample("clean_pipeline.loom.json");
+        for (Node &n : g.nodes())                                    // scramble
+            n.pos = QPointF((n.id * 37) % 11 * 10, (n.id * 53) % 7 * 10);
+        QVERIFY(g.autoLayout());
+        for (const Edge &e : g.edges())
+            QVERIFY(g.node(e.from)->pos.x() < g.node(e.to)->pos.x());
+        QSet<QPair<int, int>> cells;
+        for (const Node &n : g.nodes()) {
+            const auto cell = qMakePair(qRound(n.pos.x()), qRound(n.pos.y()));
+            QVERIFY2(!cells.contains(cell), "two bricks on the same spot");
+            cells.insert(cell);
+        }
+        QMap<int, QPointF> first;
+        for (const Node &n : g.nodes()) first[n.id] = n.pos;
+        g.autoLayout();                                              // idempotent
+        for (const Node &n : g.nodes())
+            QVERIFY(QLineF(first[n.id], n.pos).length() < 0.01);
+    }
+
+    void tidyLayoutKeepsTheGraphWhereItWasAndRefusesCycles()
+    {
+        Graph g = loadExample("clean_pipeline.loom.json");
+        QPointF c0;
+        for (const Node &n : g.nodes()) c0 += n.pos;
+        c0 /= g.nodes().size();
+        g.autoLayout();
+        QRectF box;
+        bool first = true;
+        for (const Node &n : g.nodes()) { box = first ? QRectF(n.pos, QSizeF(1, 1)) : box.united(QRectF(n.pos, QSizeF(1, 1))); first = false; }
+        Graph orig = loadExample("clean_pipeline.loom.json");
+        QRectF obox;
+        first = true;
+        for (const Node &n : orig.nodes()) { obox = first ? QRectF(n.pos, QSizeF(1, 1)) : obox.united(QRectF(n.pos, QSizeF(1, 1))); first = false; }
+        QVERIFY(QLineF(box.center(), obox.center()).length() < 0.5);  // same centre: no jump across the canvas
+
+        QJsonObject cyc = g.toJson();
+        QJsonArray es = cyc["edges"].toArray();
+        es.append(QJsonObject{{"from", 7}, {"to", 1}});
+        cyc["edges"] = es;
+        Graph bad = Graph::fromJson(cyc);
+        const QPointF p1 = bad.node(1)->pos;
+        QVERIFY(!bad.autoLayout());
+        QCOMPARE(bad.node(1)->pos, p1);
     }
 
     void pythonExportMentionsEveryBrick()

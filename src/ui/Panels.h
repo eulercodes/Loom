@@ -80,7 +80,7 @@ public:
     void show(Graph *g, int nodeId, const QMap<int, NodeStats> *stats);
     void showTab(int index) { if (m_tabs->isTabEnabled(index)) m_tabs->setCurrentIndex(index); }
 signals:
-    void edited();
+    void edited(int nodeId, const QString &param);
 private:
     QLabel *m_title, *m_doc, *m_summary, *m_changes;
     QTabWidget *m_tabs;

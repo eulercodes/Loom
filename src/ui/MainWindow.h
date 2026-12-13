@@ -5,6 +5,7 @@
 #include "Panels.h"
 #include "core/Analyzer.h"
 #include "core/BrickLibrary.h"
+#include "core/History.h"
 #include "core/Introspector.h"
 #include "core/LlmClient.h"
 #include "core/RunSession.h"
@@ -14,10 +15,13 @@
 #include <QMainWindow>
 #include <QQueue>
 
+class MainWindowTest;
+
 namespace loom {
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
+    friend class ::MainWindowTest;
 public:
     explicit MainWindow(QWidget *parent = nullptr);
 
@@ -44,7 +48,7 @@ private:
         Type type;
         int a = 0, b = 0;
         NodeStats stats;
-        QString msg;
+        QString msg, trace;
         bool ok = true;
         double total = 0, wall = 0;
         TrainPoint pt;
@@ -62,6 +66,22 @@ private:
     void refreshTimeline();
     void updateClock();
     void applyHeat();
+
+    // editing
+    void commitEdit(const QString &what, const QString &mergeKey = QString());
+    void restoreSnapshot(const QJsonObject &snap);
+    void undo();
+    void redo();
+    void copySelection();
+    void pasteClipboard();
+    void duplicateSelection();
+    void selectAll();
+    void tidyLayout();
+    void selectNodes(const QVector<int> &ids);
+    void reapplyVisuals();
+    void pruneStats();
+    void updateEditActions();
+    bool maybeSave();                                  // true when it is fine to throw the current pipeline away
     bool saveGraph(bool saveAs);
     void exportPython();
     void analyze();
@@ -83,6 +103,9 @@ private:
     Introspector m_introspector;
     RunSession m_session;
     LlmClient m_llm;
+    History m_history;
+    int m_pasteCount = 0;
+    QAction *m_actUndo = nullptr, *m_actRedo = nullptr;
     QMap<int, NodeStats> m_stats;    // everything the run produced (analysis, saving)
     QMap<int, NodeStats> m_shown;    // what the screen has revealed so far (slow-motion replay)
     double m_computeMs = 0, m_wallMs = 0;

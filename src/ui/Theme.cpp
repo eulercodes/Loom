@@ -25,6 +25,17 @@ QColor categoryColor(const QString &category)
     return QColor::fromHsv(int(qHash(category) % 360), 120, 235);
 }
 
+QColor heatColor(double t)
+{
+    static const QColor stops[] = {{0x00, 0x22, 0x4E}, {0x35, 0x45, 0x6C}, {0x66, 0x69, 0x70}, {0x94, 0x8E, 0x77}, {0xC8, 0xB8, 0x66}, {0xFF, 0xEA, 0x46}};
+    t = (0.2 + 0.8 * qBound(0.0, t, 1.0)) * 5.0;       // start at the second stop: the darkest blue vanishes on a dark canvas
+    const int i = qMin(4, int(t));
+    const double f = t - i;
+    return QColor::fromRgbF(stops[i].redF() + (stops[i + 1].redF() - stops[i].redF()) * f,
+                            stops[i].greenF() + (stops[i + 1].greenF() - stops[i].greenF()) * f,
+                            stops[i].blueF() + (stops[i + 1].blueF() - stops[i].blueF()) * f);
+}
+
 void applyTheme(QApplication &app)
 {
     app.setStyle(QStyleFactory::create("Fusion"));
