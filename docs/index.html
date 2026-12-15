@@ -134,6 +134,9 @@ footer .wrap{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between}
     <div class="card"><h3>Time every step</h3><p>A timeline lists each brick in execution order with its time, a running total, its share, and how the data changed: shape, mean, spread and range. Compute time and wall-clock time are shown separately.</p></div>
     <div class="card"><h3>Your code becomes bricks</h3><p>Write a loss, an activation, a layer or a transformer in the Code panel. Loom reads it (without running it) and adds it to the library as a brick, parameters and all.</p></div>
     <div class="card"><h3>Build, train, inspect</h3><p>Assemble a <code>torch</code> model from layer bricks, train it with a live loss curve, or open an <code>.onnx</code> file and see every operator with real kernel timings and activation statistics.</p></div>
+    <div class="card"><h3>Fast iteration</h3><p>A persistent Python worker and a result cache: edit one parameter and only the bricks that depend on it re-run. Reused bricks are marked, and the Timeline says what you saved.</p></div>
+    <div class="card"><h3>Edit without fear</h3><p>Undo and redo for every change, copy and paste, tidy layout, and a prompt before you lose unsaved work. Failed bricks explain themselves with a traceback of your own code.</p></div>
+    <div class="card"><h3>Replay anywhere</h3><p>Saved pipelines keep their last run. Replay it in the desktop app without Python, or in the browser in the web viewer below.</p></div>
     <div class="card"><h3>Export to plain Python</h3><p>One click turns the canvas into a readable script. Pipelines save as small JSON files you can diff, review and share.</p></div>
   </div>
 </div></section>

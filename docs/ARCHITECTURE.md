@@ -48,6 +48,13 @@ One JSON object per stdout line:
 ## Model inspector
 `inspect_model.py graph` builds one brick per ONNX operator (ids: inputs, operators, outputs), runs shape inference, and summarises weights. `inspect_model.py trace` exposes every intermediate tensor as an output, runs ONNX Runtime with optimisations disabled and profiling on, and reports per-operator kernel times with value statistics.
 
+## Worker and result cache
+`RunSession` owns one long-lived `worker.py` process (`QProcess`). Commands are JSON lines on stdin: `run` (graph, `fresh`), `cancel`, `warm` (modules), `clear_cache`, `cache_info`, `ping`, `shutdown`; events are the same JSON lines as `runner.py` plus `ready`, `cancelled`, `warmed`, `cache`, `log`. A reader thread in the worker hears `cancel` while a brick runs; it sets an event that `execute()` checks between bricks and the training loops check between epochs. Closing stdin ends the worker.
+
+`runner.execute(graph, cache, fresh)` computes a **key per brick**: a SHA-256 of its target, kind, parameters, the modification time and size of any file a parameter names, whether it is a reference node, the custom-code hash for custom bricks, a random nonce for *Always re-run* bricks, and the keys of its upstream bricks with the edge slots. A hit emits `done` with `cached: true`, `orig_ms` and the stored summary (a cached `Model` replays its layers' events); a miss executes and stores the result in an LRU `Cache` with a byte budget. Model-like inputs are deep-copied before any brick except `Predict/Transform/Select/Show` receives them, so a cached model is never mutated.
+
+`NodeStats` carries `ms` (this run), `origMs` and `cached`; `cost()` is what a step really costs and is what the Timeline, heat bars and `Analyzer` use. Crashes and kills are told apart by `m_expectedExit` in `RunSession`.
+
 ## Editing and history
 `core/History` is a pure-Qt, snapshot-based undo stack: every committed edit stores the whole graph as JSON, consecutive commits with the same merge key (typing in one field) collapse into one step, and a *clean* marker tracks the state saved on disk. Graphs are small, so snapshots are simpler and safer than per-operation commands. `MainWindow::commitEdit()` is the single entry point; `restoreSnapshot()` rebuilds the scene, re-applies the visuals of the results that still exist, and prunes results of removed bricks. Edit shortcuts are scoped to the canvas (`Qt::WidgetWithChildrenShortcut`). `Graph::subgraph()/paste()` implement the clipboard and `Graph::autoLayout()` the tidy layout.
 

@@ -4,6 +4,34 @@ All notable changes to Loom are documented here. The format follows [Keep a Chan
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-14
+
+Fast iteration.
+
+### Added
+- **Persistent Python worker.** Runs no longer start a new interpreter: one long-lived process keeps imports alive between runs. On the bundled scikit-learn example a run went from about 780 ms to about 10 ms, and the worker imports the packages your bricks use while you are idle, so the first run is fast too (*Run > Keep Python warm*).
+- **Incremental re-run.** Results of bricks whose definition and upstream are unchanged are reused (marked ⚡ on the brick and in the Timeline). Edit one parameter and only that brick and what depends on it re-run; an unchanged pipeline re-runs in about a millisecond.
+- The Timeline and heat bars judge a reused brick by what it really cost, and say what was saved ("⚡ 4 of 7 reused, saved 974 ms"). Analysis (bottlenecks) does the same.
+- **Run ▸ Re-run everything** (Ctrl+F5), **Clear result cache**, **Restart Python**, and a per-brick **Always re-run** switch (right-click a brick) for bricks with side effects or randomness.
+- **Stop that keeps your work.** Stop now halts between bricks and between training epochs without losing the cache; pressing it again (or waiting six seconds) force-stops a brick that never returns.
+- **Crash recovery.** If the worker dies, the run reports why and the next run starts a new one. Closing Loom, or Loom dying, ends the worker.
+- Cache invalidation covers: parameters, upstream results, edits to custom code, and edits to files named by a parameter (modification time and size). Training never continues from a cached model: model-like inputs are copied before a brick can change them.
+- Python tests for the worker protocol, caching, cancellation and the copy protection; C++ tests that drive a real worker (reuse, fresh run, stop, kill, crash recovery).
+- `LOOM_CACHE_MB` sets the worker's cache budget (default 1024).
+
+### Security
+- Fixed a CodeQL finding (`py/insecure-temporary-file`): `scripts/make_examples.py` created a temporary file with `tempfile.mktemp()`. It now uses a private `TemporaryDirectory`.
+- The app no longer writes predictable file names into the shared temp directory (`/tmp/loom-model-graph.json` and similar, which invite races and symlink attacks on multi-user machines). Temporary files now live in one per-process directory that only the current user can access, with an unpredictable name, removed on exit. Scan results are deleted once read.
+- Regression tests: an AST check that no Python in the repo calls `mktemp`, and a C++ test that the scratch directory is private and that no source file uses the shared temp directory directly.
+
+### Fixed
+- Scalar results (a number from `accuracy_score`, an `int`) showed an empty value preview.
+- `GraphModule` read its layers from a closure instead of from the instance, which would have broken a copied model (its parameters would not have received gradients).
+- Tracebacks of failures inside custom code show your source lines (carried over from 0.3, now also for worker runs).
+
+### Changed
+- `runner.py` runs graphs through `execute()`; `worker.py` is the new long-lived entry point. `runner.py graph.json` still works as a one-shot.
+
 ## [0.3.0] - 2026-12-13
 
 Editing you can trust.
@@ -58,7 +86,8 @@ First public release.
 - Web viewer on GitHub Pages that replays saved runs and runs the leakage check in the browser.
 - CI for all three platforms, release packaging (AppImage, Windows installer and zip, macOS universal dmg).
 
-[Unreleased]: https://github.com/eulercodes/loom/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/eulercodes/loom/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/eulercodes/loom/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/eulercodes/loom/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/eulercodes/loom/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/eulercodes/loom/releases/tag/v0.1.0

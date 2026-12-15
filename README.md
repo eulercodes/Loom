@@ -33,6 +33,7 @@ Notebooks hide the shape of a model. A diagram shows it but does not run. Loom i
 - **Your code, as bricks.** Write a loss, activation, layer, transformer or metric in the Code panel; it appears in the library.
 - **Build, train, inspect.** Assemble a model from layer bricks and train it with a live loss curve, or open an ONNX model and see every operator with real kernel timings.
 - **Leakage, numerics and training checks.** Fast offline rules on every pipeline; an LLM adds a deeper review with concrete suggestions.
+- **Fast iteration.** A persistent Python worker and an incremental cache: edit one parameter and only what depends on it re-runs.
 - **Edit without fear.** Undo/redo for every change, copy/paste/duplicate, tidy layout, and a prompt before you lose unsaved work.
 - **Replay, export, share.** Saved pipelines keep their last run and replay at any pace, even without Python. Export a readable script. Open files in the [web viewer](https://eulercodes.github.io/loom/#viewer).
 - **Native builds.** Qt 6 and C++17 on Linux, Windows and macOS.
@@ -83,6 +84,7 @@ ctest --test-dir build --output-on-failure
 | Copy / Paste / Duplicate | Ctrl+C / Ctrl+V / Ctrl+D |
 | Select all | Ctrl+A (drag on empty canvas to box-select) |
 | Delete | Delete or Backspace |
+| Run / Re-run everything / Stop | Ctrl+R / Ctrl+F5 / Ctrl+. |
 | Tidy layout | Ctrl+L |
 | Pan / zoom | middle-drag / scroll wheel |
 
@@ -93,6 +95,22 @@ The window title shows a modified marker while the pipeline differs from the fil
 When a brick fails, Loom selects it, marks it red and opens its **Data** tab with the message and a traceback that shows only your code and the libraries it called, with your own source lines, not Loom's internals.
 
 The heat bars on bricks and in the Timeline use a dark-blue-to-yellow ramp (cividis) instead of red-green, so they stay readable with colour blindness; brighter always means a larger share of the run.
+
+## Fast iteration
+
+Loom runs your pipeline in **one long-lived Python worker** instead of starting Python every time, and it **reuses the result of every brick that did not change**.
+
+- A brick is re-run only if its parameters, its upstream results, the custom code it uses, or a file named by one of its parameters changed. Reused bricks are marked ⚡ on the canvas and in the Timeline, and the Timeline says what was saved (`⚡ 4 of 7 reused, saved 974 ms`). The Timeline and heat bars still show each brick's *real cost*, not the near-zero time of a reused one.
+- On the bundled scikit-learn pipeline a run went from about **780 ms** (a new process every time) to about **10 ms** recomputing everything, and about **1 ms** when nothing changed. While you build, the worker imports the packages your bricks use, so the first run is fast too (*Run > Keep Python warm*, on by default). These are small-data numbers from the author's machine; with real data the saving is whatever your slow bricks cost.
+- **Run ▸ Re-run everything** (Ctrl+F5) ignores the cache. **Clear result cache** and **Restart Python** (fresh imports, e.g. after installing a package, which Loom does for you) are in the same menu.
+- **Right-click a brick ▸ Always re-run this brick** (marked ↻) for bricks with side effects or randomness that should not be reused, for example `train_test_split` without a `random_state` when you want a new split every run. Bricks downstream of it re-run too.
+- **Stop** halts between bricks and between training epochs and keeps everything that finished. Press it again, or wait six seconds, to force-stop a brick that never returns (that loses the cache). If the worker crashes, Loom says why and starts a new one on the next run.
+
+What to know:
+
+- Models are protected: a brick that trains or fits a model works on a **copy**, so a cached untrained model is never trained "again" by a re-run. **Arrays and data frames are not copied**: a brick that modifies its input in place can corrupt the cached upstream result. If a brick does that, mark it (or its upstream) *Always re-run*.
+- Results live in the worker's memory, up to 1 GB by default (`LOOM_CACHE_MB`), evicting the least recently used. *Restart Python* frees it all.
+- Files are tracked by modification time and size. Changes that do not touch the file (a database, a web API) are not noticed; use *Always re-run*.
 
 ## Time every step, watch the data change
 
@@ -203,11 +221,11 @@ LM Studio, vLLM, and hosted APIs work the same way; set the key in the dialog or
 | `examples` | Five pipelines with recorded runs, and `tiny_cnn.onnx` |
 | `packaging` | Desktop entry, AppStream, `.ico`, `.icns`, Inno Setup script |
 
-Environment variables: `LOOM_ENV_DIR` (virtual environment to use), `LOOM_LLM_API_KEY`.
+Environment variables: `LOOM_ENV_DIR` (virtual environment to use), `LOOM_LLM_API_KEY`, `LOOM_CACHE_MB` (result cache budget, default 1024).
 
 ## Limits you should know about
 
-Loom is version 0.3.
+Loom is version 0.4.
 
 - **PyTorch support is verified by CI, not by the author's machine.** The model builder and trainer are exercised by `tests/python/test_torch.py` on GitHub's CPU runners. **Keras / TensorFlow training has no automated test yet.** The sklearn (`partial_fit`), custom-code, runner and ONNX paths run in the regular test suite.
 - Only **ONNX** files can be opened as models. There is no `.pt`, `.h5` or `.safetensors` import.

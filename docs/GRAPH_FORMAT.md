@@ -41,6 +41,8 @@ Loom saves pipelines as JSON with `"format": "loom-graph"`. The desktop app, the
 
 **Edge slots.** `null` passes the whole output, an integer picks one item of a tuple/list output, `"obj"` passes the object itself: the fitted estimator for a class brick, the function for a function brick, the instance for an untrained model. A node with no inputs whose outgoing edges are all `"obj"` is not called; it only provides the object.
 
+**Always re-run.** A node may carry `"cache": false`; its result is never reused from the cache, and neither is anything downstream of it. The key is omitted otherwise.
+
 **Training bricks.** `loom.ModelInput`, `loom.Model` and `loom.Train` are built in. Everything between a `ModelInput` and a `Model` is assembled into one model. `Train` takes `model, X, y` and optionally a loss (an `"obj"` edge), in the order of the edges.
 
 **Custom code.** `custom_code` is executed before the graph runs as the module `loom_custom`, so a brick with target `loom_custom.my_loss` resolves normally. Loom reads it with `ast` to build bricks and never executes it for that.
