@@ -34,10 +34,11 @@ NodeItem::NodeItem(int id, const BrickSpec &spec, const QString &title)
 
 void NodeItem::setStats(const NodeStats &s)
 {
-    m_badge = (s.shape.isEmpty() ? s.type : s.shape) + "  ·  " + fmtMs(s.ms);
-    setToolTip(toolTip().section("\n\nRan:", 0, 0) +
-               QString("\n\nRan: %1 → %2 %3, %4").arg(fmtMs(s.ms), s.type, s.shape,
-                                                       s.bytes >= 0 ? QString("%1 KB").arg(s.bytes / 1024) : "size n/a"));
+    m_badge = QString(s.cached ? "⚡ " : "") + (s.shape.isEmpty() ? s.type : s.shape) + "  ·  " + fmtMs(s.cost());
+    setToolTip(toolTip().section("\n\nRan:", 0, 0).section("\n\nReused:", 0, 0) +
+               (s.cached ? QString("\n\nReused from the cache (computing it took %1): %2 %3").arg(fmtMs(s.origMs), s.type, s.shape)
+                         : QString("\n\nRan: %1 → %2 %3, %4").arg(fmtMs(s.ms), s.type, s.shape,
+                                                                s.bytes >= 0 ? QString("%1 KB").arg(s.bytes / 1024) : "size n/a")));
 }
 
 void NodeItem::setError(const QString &message)
@@ -140,6 +141,14 @@ void NodeItem::paint(QPainter *p, const QStyleOptionGraphicsItem *, QWidget *)
     p->drawText(QRectF(10, 49, W - 20, 16), Qt::AlignVCenter,
                 m_state == Running ? (m_progress.isEmpty() ? QStringLiteral("running…") : m_progress) : m_badge);
 
+    if (m_noCache) {                                  // this brick never reuses a cached result
+        p->setPen(palette::bg);
+        QFont nf = p->font();
+        nf.setPointSizeF(10);
+        nf.setBold(true);
+        p->setFont(nf);
+        p->drawText(QRectF(W - 40, 0, 18, 26), Qt::AlignCenter, QStringLiteral("↻"));
+    }
     if (m_flagged) {
         p->setBrush(palette::warn);
         p->setPen(Qt::NoPen);
@@ -269,6 +278,7 @@ NodeItem *CanvasScene::createNodeItem(const Node &n)
 {
     auto *item = new NodeItem(n.id, n.brick, n.title);
     item->setPos(n.pos);
+    item->setNoCache(n.noCache);
     if (n.brick.package == "onnx") {
         const qint64 params = qint64(n.info["params"].toDouble());
         item->setSubtitle(params > 0 ? QString("ONNX · %1 params").arg(params) : QString("ONNX · %1").arg(n.brick.name));
@@ -514,6 +524,16 @@ void CanvasScene::contextMenuEvent(QGraphicsSceneContextMenuEvent *e)
         });
     } else if (auto *nd = dynamic_cast<NodeItem *>(hit)) {
         nd->setSelected(true);
+        auto *nc = menu.addAction("Always re-run this brick");
+        nc->setCheckable(true);
+        nc->setChecked(m_graph->node(nd->nodeId())->noCache);
+        nc->setToolTip("Never reuse this brick's cached result. Use it for bricks with side effects or randomness.");
+        connect(nc, &QAction::toggled, this, [this, nd](bool on) {
+            Node *gn = m_graph->node(nd->nodeId());
+            gn->noCache = on;
+            nd->setNoCache(on);
+            emit graphEdited(on ? "Always re-run " + gn->title : "Reuse cache for " + gn->title);
+        });
         menu.addAction("Rename…", [this, nd] {
             bool ok = false;
             Node *gn = m_graph->node(nd->nodeId());

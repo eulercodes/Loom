@@ -93,6 +93,24 @@ class TorchTraining(unittest.TestCase):
         self.assertIsNotNone(last["val_loss"])
         self.assertGreater(last["metric"], 0.6)
 
+    def test_a_cached_model_is_copied_so_a_rerun_trains_from_scratch(self):
+        """Through the worker: the Model brick is cached, so Train must work on a copy of it. If it trained the cached
+        model itself, the second run would start from the first run's weights and its first loss would be much lower."""
+        from test_worker import Worker, cached
+        w = Worker()
+        try:
+            # full batch (256 rows): every epoch sees the same data, so the first epochs are comparable between runs
+            first = w.run(regression_graph({"epochs": "3", "lr": "0.01", "batch_size": "256"}), timeout=120)
+            second = w.run(regression_graph({"epochs": "5", "lr": "0.01", "batch_size": "256"}), timeout=120)
+            self.assertTrue(cached(second)[5], "the Model brick should come from the cache")
+            self.assertFalse(cached(second)[7], "Train has new parameters, so it must run again")
+            p1, p2 = by_event(first, "progress"), by_event(second, "progress")
+            self.assertEqual(len(p2), 5)
+            for a, b in zip(p1, p2[:3]):
+                self.assertAlmostEqual(a["loss"], b["loss"], places=4)     # same start, so the same first epochs
+        finally:
+            w.close()
+
     def test_unknown_loss_is_a_clear_error(self):
         ev, _, rc = run_graph(regression_graph({"epochs": "1", "loss": "nope"}))
         self.assertEqual(rc, 1)

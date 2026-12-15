@@ -1,3 +1,4 @@
+#include "core/Introspector.h"
 #include "core/Resources.h"
 #include "ui/MainWindow.h"
 #include "ui/Theme.h"
@@ -7,6 +8,7 @@
 #include <QIcon>
 #include <QSettings>
 #include <QTimer>
+#include <memory>
 
 int main(int argc, char *argv[])
 {
@@ -32,13 +34,17 @@ int main(int argc, char *argv[])
     QCommandLineOption select("select", "Select this brick id before the screenshot.", "id");
     QCommandLineOption replay("replay", "With --screenshot: replay the run saved in the file instead of executing it (needs no Python).");
     cli.addOption(replay);
+    QCommandLineOption runs("runs", "With --screenshot: run N times; later runs reuse unchanged bricks.", "n", "1");
+    QCommandLineOption tweak("tweak", "With --runs: edit a parameter before the next run, as id:param=value (repeatable).", "edit");
+    cli.addOption(runs);
+    cli.addOption(tweak);
     cli.addOption(panel);
     cli.addOption(select);
     cli.addPositionalArgument("file", "Pipeline (.json) to open.", "[file]");
     cli.process(app);
 
     if (cli.isSet(screenshot)) {                      // never read or write the user's saved window state
-        const QString dir = QDir::tempPath() + "/loom-shot-settings";
+        const QString dir = loom::Introspector::scratchDir() + "/shot-settings";
         QDir(dir).removeRecursively();
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, dir);
@@ -58,7 +64,18 @@ int main(int argc, char *argv[])
     if (cli.isSet(screenshot)) {
         const QString out = cli.value(screenshot);
         w.setPace(0);
-        QObject::connect(&w, &loom::MainWindow::runFinished, &app, [&w, &cli, out, panel, select, &app] {
+        auto remaining = std::make_shared<int>(qMax(1, cli.value(runs).toInt()));
+        QObject::connect(&w, &loom::MainWindow::runFinished, &app, [&w, &cli, out, panel, select, tweak, &app, remaining] {
+            if (--*remaining > 0) {                                  // another run: apply the edits first, then run incrementally
+                QTimer::singleShot(400, &app, [&w, &cli, tweak] {
+                    for (const QString &t : cli.values(tweak)) {
+                        const QString idPart = t.section(':', 0, 0), rest = t.section(':', 1);
+                        w.tweakParam(idPart.toInt(), rest.section('=', 0, 0), rest.section('=', 1));
+                    }
+                    w.run();
+                });
+                return;
+            }
             QTimer::singleShot(500, &app, [&w, &cli, out, panel, select, &app] {
                 if (cli.isSet(select))                       // select first: the Data tab needs a selected brick
                     w.selectNode(cli.value(select).toInt());

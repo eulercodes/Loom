@@ -220,7 +220,7 @@ void TimelinePanel::clear()
     m_summary->setText("<span style='color:#9AA4B6'>Run a pipeline to see the time of every step and how the data changes along the way.</span>");
 }
 
-void TimelinePanel::refresh(const Graph &g, const QMap<int, NodeStats> &stats, double computeMs, double wallMs)
+void TimelinePanel::refresh(const Graph &g, const QMap<int, NodeStats> &stats, double computeMs, double wallMs, const CacheInfo &cache)
 {
     QVector<int> ids;
     for (int id : g.topoOrder())
@@ -228,8 +228,8 @@ void TimelinePanel::refresh(const Graph &g, const QMap<int, NodeStats> &stats, d
             ids << id;
     double sum = 0, maxMs = 0;
     for (int id : ids) {
-        sum += stats[id].ms;
-        maxMs = qMax(maxMs, stats[id].ms);
+        sum += stats[id].cost();
+        maxMs = qMax(maxMs, stats[id].cost());
     }
     m_table->setRowCount(ids.size());
     double cum = 0;
@@ -237,8 +237,8 @@ void TimelinePanel::refresh(const Graph &g, const QMap<int, NodeStats> &stats, d
     for (int r = 0; r < ids.size(); ++r) {
         const int id = ids[r];
         const NodeStats &s = stats[id];
-        cum += s.ms;
-        if (slowest < 0 || s.ms > stats[slowest].ms)
+        cum += s.cost();
+        if (slowest < 0 || s.cost() > stats[slowest].cost())
             slowest = id;
         auto cell = [&](int c, const QString &t, Qt::Alignment a = Qt::AlignLeft | Qt::AlignVCenter) {
             auto *it = new QTableWidgetItem(t);
@@ -261,12 +261,17 @@ void TimelinePanel::refresh(const Graph &g, const QMap<int, NodeStats> &stats, d
         cell(2, s.shape.isEmpty() ? s.type : s.shape + (s.dtype.isEmpty() ? "" : "  " + s.dtype));
         if (s.params > 0)
             m_table->item(r, 2)->setText(m_table->item(r, 2)->text() + QString("  · %1 params").arg(formatCount(s.params)));
-        cell(3, formatMs(s.ms), right);
+        auto *timeCell = cell(3, (s.cached ? "⚡ " : "") + formatMs(s.cost()), right);
+        if (s.cached) {
+            timeCell->setForeground(QColor(0xF2, 0xD1, 0x4A));
+            timeCell->setToolTip(QString("Reused from the cache. Computing it originally took %1; this run spent %2.")
+                                     .arg(formatMs(s.origMs), formatMs(s.ms)));
+        }
         cell(4, formatMs(cum), right);
-        const double share = sum > 0 ? s.ms / sum : 0;
+        const double share = sum > 0 ? s.cost() / sum : 0;
         auto *bar = cell(5, QString("%1%").arg(qRound(100 * share)));
         bar->setData(Qt::UserRole + 1, share);
-        bar->setData(Qt::UserRole + 2, maxMs > 0 ? s.ms / maxMs : 0);
+        bar->setData(Qt::UserRole + 2, maxMs > 0 ? s.cost() / maxMs : 0);
         if (s.hasValues) {
             cell(6, g3(s.mean), right);
             cell(7, g3(s.stdev), right);
@@ -280,12 +285,15 @@ void TimelinePanel::refresh(const Graph &g, const QMap<int, NodeStats> &stats, d
                 if (auto *it = m_table->item(r, c))
                     it->setForeground(palette::danger);
     }
-    QString text = QString("<b>Σ compute %1</b>").arg(formatMs(computeMs > 0 ? computeMs : sum));
+    QString text = QString("<b>Σ cost %1</b>").arg(formatMs(sum));
+    if (cache.hits > 0)
+        text += QString(" &nbsp;·&nbsp; this run %1 &nbsp;·&nbsp; <span style='color:#F2D14A'>⚡ %2 of %3 reused, saved %4</span>")
+                    .arg(formatMs(computeMs)).arg(cache.hits).arg(cache.hits + cache.misses).arg(formatMs(cache.savedMs));
     if (wallMs > 0)
-        text += QString(" &nbsp;·&nbsp; wall clock %1 <span style='color:#9AA4B6'>(includes Python start-up and imports)</span>").arg(formatMs(wallMs));
+        text += QString(" &nbsp;·&nbsp; wall clock %1").arg(formatMs(wallMs));
     text += QString(" &nbsp;·&nbsp; %1 steps").arg(ids.size());
     if (slowest > 0 && sum > 0)
-        text += QString(" &nbsp;·&nbsp; slowest: <b>%1</b> %2%").arg(g.node(slowest)->title.toHtmlEscaped()).arg(qRound(100 * stats[slowest].ms / sum));
+        text += QString(" &nbsp;·&nbsp; slowest: <b>%1</b> %2%").arg(g.node(slowest)->title.toHtmlEscaped()).arg(qRound(100 * stats[slowest].cost() / sum));
     m_summary->setText(text);
 }
 

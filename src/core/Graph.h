@@ -12,6 +12,7 @@ struct Node {
     QString title;
     QPointF pos;
     QMap<QString, QString> params;   // only values the user set; Python literals
+    bool noCache = false;            // "Always re-run": never reuse this brick's result from the cache
     QJsonObject info;                // read-only facts: ONNX weights, parameter counts, output shapes
 };
 

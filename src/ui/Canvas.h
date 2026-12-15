@@ -25,6 +25,7 @@ public:
     void setStats(const NodeStats &s);
     void setHeat(qreal h) { m_heat = h; update(); }
     void setProgress(const QString &t) { m_progress = t; update(); }
+    void setNoCache(bool on) { m_noCache = on; update(); }
     void setSubtitle(const QString &t) { m_sub = t; update(); }
     void setFlagged(bool f) { m_flagged = f; update(); }
     void setError(const QString &message);          // failed state with the message in the tooltip
@@ -48,7 +49,7 @@ private:
     QColor m_color;
     State m_state = Idle;
     qreal m_heat = 0, m_pulse = 0;
-    bool m_flagged = false;
+    bool m_flagged = false, m_noCache = false;
 };
 
 class EdgeItem : public QGraphicsPathItem {

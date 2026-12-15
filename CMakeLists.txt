@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Loom VERSION 0.3.0 DESCRIPTION "Weave machine learning pipelines from any Python package" LANGUAGES CXX)
+project(Loom VERSION 0.4.0 DESCRIPTION "Weave machine learning pipelines from any Python package" LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

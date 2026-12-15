@@ -152,6 +152,8 @@ QJsonObject Graph::toJson() const
                               {"title", n.title}, {"category", n.brick.category},
                               {"package", n.brick.package}, {"x", n.pos.x()}, {"y", n.pos.y()},
                               {"params", ps}, {"brick", n.brick.toJson()}, {"info", n.info}});
+        if (n.noCache)
+            ns[ns.size() - 1] = [&] { QJsonObject o = ns.last().toObject(); o["cache"] = false; return o; }();
     }
     for (const Edge &e : m_edges) {
         QJsonObject eo{{"from", e.from}, {"to", e.to}};
@@ -183,6 +185,7 @@ Node Graph::nodeFromJson(const QJsonObject &no)
     n.title = no["title"].toString(n.brick.name);
     n.pos = QPointF(no["x"].toDouble(), no["y"].toDouble());
     n.info = no["info"].toObject();
+    n.noCache = no.contains("cache") && !no["cache"].toBool(true);
     const QJsonObject ps = no["params"].toObject();
     for (auto it = ps.begin(); it != ps.end(); ++it)
         n.params.insert(it.key(), it.value().toString());
@@ -222,9 +225,12 @@ QJsonObject Graph::subgraph(const QVector<int> &ids) const
             QJsonObject ps;
             for (auto it = n.params.begin(); it != n.params.end(); ++it)
                 ps[it.key()] = it.value();
-            ns.append(QJsonObject{{"id", n.id}, {"target", n.brick.id}, {"kind", n.brick.kind}, {"title", n.title},
-                                  {"category", n.brick.category}, {"package", n.brick.package}, {"x", n.pos.x()},
-                                  {"y", n.pos.y()}, {"params", ps}, {"brick", n.brick.toJson()}, {"info", n.info}});
+            QJsonObject no{{"id", n.id}, {"target", n.brick.id}, {"kind", n.brick.kind}, {"title", n.title},
+                           {"category", n.brick.category}, {"package", n.brick.package}, {"x", n.pos.x()},
+                           {"y", n.pos.y()}, {"params", ps}, {"brick", n.brick.toJson()}, {"info", n.info}};
+            if (n.noCache)
+                no["cache"] = false;
+            ns.append(no);
         }
     for (const Edge &e : m_edges)
         if (keep.contains(e.from) && keep.contains(e.to)) {

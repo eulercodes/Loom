@@ -177,8 +177,10 @@ record(train, "training_pipeline.loom.json")
 # ── 5. an ONNX model, traced with real per-operator timings
 onnx_path = OUT / "tiny_cnn.onnx"
 if onnx_path.exists():
-    gp = tempfile.mktemp(suffix=".json")
-    subprocess.run([PY, str(ROOT / "resources/python/inspect_model.py"), "graph", str(onnx_path), "--out", gp], check=True, capture_output=True)
-    g = json.load(open(gp))
+    with tempfile.TemporaryDirectory() as tmp:                # private, unpredictable, removed afterwards
+        gp = os.path.join(tmp, "graph.json")
+        subprocess.run([PY, str(ROOT / "resources/python/inspect_model.py"), "graph", str(onnx_path), "--out", gp], check=True, capture_output=True)
+        with open(gp) as f:
+            g = json.load(f)
     g["meta"]["model"]["path"] = "tiny_cnn.onnx"            # relative: resolved next to the graph file
     record(g, "tiny_cnn.loom.json", trace_model=onnx_path)

@@ -5,8 +5,19 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 
 namespace loom {
+
+QString Introspector::scratchDir()
+{
+    static QTemporaryDir dir(QDir::tempPath() + "/loom-XXXXXX");      // created 0700, random suffix
+    if (dir.isValid())
+        return dir.path();
+    const QString fallback = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/scratch";
+    QDir().mkpath(fallback);                                         // the user's own data folder is private as well
+    return fallback;
+}
 
 QString Introspector::extractScript(const QString &resourceName)
 {
@@ -31,8 +42,8 @@ void Introspector::scan(const QString &python, const QString &module)
     if (busy())
         return;
     m_module = module;
-    m_outFile = QStandardPaths::writableLocation(QStandardPaths::TempLocation)
-                + "/loom-scan-" + module + ".json";
+    static int serial = 0;
+    m_outFile = scratchDir() + QString("/scan-%1.json").arg(++serial);
     QFile::remove(m_outFile);
     delete m_proc;
     m_proc = new QProcess(this);
@@ -49,6 +60,7 @@ void Introspector::scan(const QString &python, const QString &module)
             return;
         }
         const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+        f.remove();                                               // scan results can be large: do not leave them behind
         QVector<BrickSpec> bricks;
         for (const auto &v : o["bricks"].toArray())
             bricks.push_back(BrickSpec::fromJson(v.toObject()));
@@ -75,8 +87,8 @@ void Introspector::scanCode(const QString &python, const QString &code)
         m_codeProc->kill();
         m_codeProc->deleteLater();
     }
-    const QString tmp = QStandardPaths::writableLocation(QStandardPaths::TempLocation);
-    const QString src = tmp + "/loom-custom-code.py", out = tmp + "/loom-custom-bricks.json";
+    const QString tmp = scratchDir();
+    const QString src = tmp + "/custom-code.py", out = tmp + "/custom-bricks.json";
     {
         QFile f(src);
         if (!f.open(QIODevice::WriteOnly))
@@ -110,7 +122,7 @@ void Introspector::inspectModel(const QString &python, const QString &modelPath)
     if (m_modelProc && m_modelProc->state() != QProcess::NotRunning)
         return;
     delete m_modelProc;
-    const QString out = QStandardPaths::writableLocation(QStandardPaths::TempLocation) + "/loom-model-graph.json";
+    const QString out = scratchDir() + "/model-graph.json";
     QFile::remove(out);
     m_modelProc = new QProcess(this);
     QProcess *p = m_modelProc;

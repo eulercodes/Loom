@@ -104,8 +104,25 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
         st.ok = ok;
         st.total = total;
         st.wall = m_wall.isValid() ? m_wall.nsecsElapsed() / 1e6 : 0;
+        st.stopped = m_wasCancelled;
+        m_wasCancelled = false;
         enqueue(st);
     });
+    connect(&m_session, &RunSession::cacheInfo, this, [this](const CacheInfo &ci) { m_cacheInfo = ci; });
+    connect(&m_session, &RunSession::cancelled, this, [this] { m_wasCancelled = true; });
+    connect(&m_session, &RunSession::workerStopped, this, [this](const QString &why) {
+        if (why.startsWith("exit code") || why.startsWith("could not"))
+            statusBar()->showMessage("The Python worker stopped (" + why + "). It starts again on the next run; the result cache was lost.", 10000);
+    });
+    connect(&m_venv, &VenvManager::finished, this, [this](bool ok, const QString &what) {
+        if (ok && (what == "install" || what == "create")) {      // new packages: fresh imports, empty cache
+            m_session.restartWorker();
+            m_warmTimer.start();
+        }
+    });
+    m_warmTimer.setSingleShot(true);
+    m_warmTimer.setInterval(1500);
+    connect(&m_warmTimer, &QTimer::timeout, this, &MainWindow::warmWorker);
     connect(&m_introspector, &Introspector::codeParsed, this, &MainWindow::onCodeParsed);
     connect(&m_introspector, &Introspector::modelGraph, this, [this](const QJsonObject &g) {
         loadGraphObject(g, QString());
@@ -298,10 +315,28 @@ void MainWindow::buildActions()
 
     auto *runMenu = menuBar()->addMenu("&Run");
     m_actRun = add(runMenu, "&Run pipeline", [this] { run(); }, QKeySequence(Qt::CTRL | Qt::Key_R));
-    m_actStop = add(runMenu, "&Stop", [this] { m_session.stop(); m_queue.clear(); m_player.stop(); m_actRun->setEnabled(true); m_actStop->setEnabled(false); },
+    m_actStop = add(runMenu, "&Stop", [this] { stopRun(); },
                     QKeySequence(Qt::CTRL | Qt::Key_Period));
     m_actStop->setEnabled(false);
     m_actReplay = add(runMenu, "Re&play last run", [this] { replay(); }, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_R));
+    add(runMenu, "Re-run &everything", [this] { run(true); }, QKeySequence(Qt::CTRL | Qt::Key_F5))
+        ->setToolTip("Ignore reused results and run every brick again");
+    add(runMenu, "Clear result &cache", [this] { m_session.clearCache(); statusBar()->showMessage("Result cache cleared.", 4000); });
+    add(runMenu, "Restart &Python", [this] {
+        m_session.restartWorker();
+        m_warmTimer.start();
+        statusBar()->showMessage("Python restarted: fresh imports and an empty cache.", 4000);
+    });
+    m_actWarm = runMenu->addAction("Keep Python &warm");
+    m_actWarm->setCheckable(true);
+    m_actWarm->setChecked(QSettings().value("worker/prewarm", true).toBool());
+    m_actWarm->setToolTip("Import the packages your bricks use while you work, so the first run starts fast");
+    connect(m_actWarm, &QAction::toggled, this, [this](bool on) {
+        QSettings().setValue("worker/prewarm", on);
+        if (on)
+            m_warmTimer.start();
+    });
+    runMenu->addSeparator();
     add(runMenu, "&Check pipeline", [this] { analyze(); }, QKeySequence(Qt::CTRL | Qt::Key_K));
     runMenu->addSeparator();
     add(runMenu, "Model input &shape…", [this] { setModelShape(); });
@@ -453,6 +488,8 @@ void MainWindow::loadGraphObject(const QJsonObject &o, const QString &path)
     refreshTimeline();
     m_inspector->show(&m_graph, 0, &m_shown);
     m_history.reset(m_graph.toJson());              // a freshly opened pipeline is the clean baseline
+    m_cacheInfo = CacheInfo();
+    m_warmTimer.start();
     m_pasteCount = 0;
     afterGraphChange();
 }
@@ -579,6 +616,7 @@ void MainWindow::scan(const QString &module)
 
 void MainWindow::onEnvChanged()
 {
+    m_session.restartWorker();                           // another environment: another interpreter and packages
     m_lib.setCacheDir(m_venv.envDir() + "/.loom");
     m_lib.loadCache();
     m_envPanel->refreshState();
@@ -586,7 +624,7 @@ void MainWindow::onEnvChanged()
         m_venv.pipList();
 }
 
-void MainWindow::run()
+void MainWindow::run(bool fresh)
 {
     if (!m_venv.exists()) {
         QMessageBox::information(this, "Run", "Create a Python environment first (Environment tab).");
@@ -603,6 +641,8 @@ void MainWindow::run()
     m_stats.clear();
     m_shown.clear();
     m_queue.clear();
+    m_stopRequested = m_wasCancelled = false;
+    m_cacheInfo = CacheInfo();
     m_scene->resetVisuals();
     m_runLog->clear();
     m_timeline->clear();
@@ -617,7 +657,7 @@ void MainWindow::run()
         if (QFileInfo(mp).isRelative() && !m_path.isEmpty())
             mp = QFileInfo(m_path).dir().filePath(mp);
         if (!QFileInfo::exists(mp) && QFile::exists(":/examples/" + QFileInfo(mp).fileName())) {   // bundled example
-            const QString tmp = QDir::tempPath() + "/loom-" + QFileInfo(mp).fileName();
+            const QString tmp = Introspector::scratchDir() + "/" + QFileInfo(mp).fileName();
             QFile::remove(tmp);
             QFile::copy(":/examples/" + QFileInfo(mp).fileName(), tmp);
             mp = tmp;
@@ -631,7 +671,7 @@ void MainWindow::run()
         }
         m_session.startTrace(m_venv.python(), mp, m_graph.meta["shape"].toString());
     } else {
-        m_session.start(m_venv.python(), m_graph);
+        m_session.start(m_venv.python(), m_graph, fresh);
     }
 }
 
@@ -644,6 +684,7 @@ void MainWindow::replay()
     m_queue.clear();
     m_player.stop();
     m_shown.clear();
+    m_cacheInfo = CacheInfo();
     m_scene->resetVisuals();
     m_timeline->clear();
     bool ok = true;
@@ -672,13 +713,58 @@ void MainWindow::replay()
     enqueue(end);
 }
 
+void MainWindow::stopRun()
+{
+    if (!m_session.running()) {                           // nothing running: just stop a replay
+        m_queue.clear();
+        m_player.stop();
+        m_actRun->setEnabled(true);
+        m_actStop->setEnabled(false);
+        return;
+    }
+    if (m_stopRequested) {                                // second press: do not wait for the current brick
+        m_session.kill();
+        return;
+    }
+    m_stopRequested = true;
+    m_session.cancel();                                   // cooperative: between bricks and between training epochs
+    statusBar()->showMessage("Stopping after the current brick… press Stop again to force it.", 8000);
+    QTimer::singleShot(6000, this, [this] {
+        if (m_stopRequested && m_session.running())
+            m_session.kill();
+    });
+}
+
+QStringList MainWindow::modulesToWarm() const
+{
+    QSet<QString> mods;
+    for (const Node &n : m_graph.nodes()) {
+        const QString pkg = n.brick.package;
+        if (pkg.isEmpty() || pkg == "loom" || pkg == "custom" || pkg == "onnx")
+            continue;
+        mods.insert(pkg);
+        if (!n.brick.module.isEmpty())
+            mods.insert(n.brick.module);
+    }
+    QStringList out(mods.begin(), mods.end());
+    out.sort();
+    return out;
+}
+
+void MainWindow::warmWorker()
+{
+    if (!m_actWarm || !m_actWarm->isChecked() || !m_venv.exists() || m_session.running())
+        return;
+    m_session.warm(m_venv.python(), modulesToWarm());
+}
+
 void MainWindow::updateClock()
 {
     if (m_session.running() && m_wall.isValid())
         m_clock->setText(QString("  ⏱ %1  ").arg(formatMs(m_wall.nsecsElapsed() / 1e6)));
 }
 
-void MainWindow::refreshTimeline() { m_timeline->refresh(m_graph, m_shown, m_computeMs, m_wallMs); }
+void MainWindow::refreshTimeline() { m_timeline->refresh(m_graph, m_shown, m_computeMs, m_wallMs, m_cacheInfo); }
 
 void MainWindow::applyHeat()
 {
@@ -694,6 +780,7 @@ void MainWindow::commitEdit(const QString &what, const QString &mergeKey)
 {
     pruneStats();
     m_history.commit(m_graph.toJson(), what, mergeKey);
+    m_warmTimer.start();                                  // idle for a moment: get the packages these bricks need imported
 }
 
 void MainWindow::pruneStats()
@@ -843,6 +930,14 @@ void MainWindow::showPanel(const QString &name)
     d->raise();
 }
 
+void MainWindow::tweakParam(int id, const QString &name, const QString &value)
+{
+    if (Node *n = m_graph.node(id)) {
+        n->params[name] = value;
+        commitEdit("Edit " + name, QString("p:%1:%2").arg(id).arg(name));
+    }
+}
+
 void MainWindow::selectNode(int id)
 {
     m_scene->clearSelection();
@@ -941,8 +1036,14 @@ void MainWindow::applyStep(const Step &s)
         m_clockTimer.stop();
         m_computeMs = s.total;
         m_wallMs = s.wall;
-        m_clock->setText(s.wall > 0 ? QString("  ⏱ compute %1 · wall %2  ").arg(formatMs(s.total), formatMs(s.wall))
-                                    : QString("  ⏱ %1 (replay)  ").arg(formatMs(s.total)));
+        if (s.stopped)
+            m_clock->setText("  ⏱ stopped  ");
+        else if (s.wall > 0)
+            m_clock->setText(QString("  ⏱ run %1 · wall %2%3  ").arg(formatMs(s.total), formatMs(s.wall),
+                                                                     m_cacheInfo.hits > 0 ? QString(" · ⚡ saved %1").arg(formatMs(m_cacheInfo.savedMs)) : QString()));
+        else
+            m_clock->setText(QString("  ⏱ %1 (replay)  ").arg(formatMs(s.total)));
+        m_stopRequested = false;
         applyHeat();
         refreshTimeline();
         const auto findings = currentFindings();
@@ -956,9 +1057,16 @@ void MainWindow::applyStep(const Step &s)
             if (f.kind == "bottleneck")
                 for (int id : f.nodes)
                     if (NodeItem *n = m_scene->nodeItem(id)) n->setFlagged(true);
-        if (s.ok)
-            statusBar()->showMessage(QString("Finished: compute %1, wall clock %2. Heat bars show each brick's share of the slowest one.")
-                                         .arg(formatMs(s.total), s.wall > 0 ? formatMs(s.wall) : QString("–")), 10000);
+        if (s.stopped)
+            statusBar()->showMessage("Stopped. Bricks that had finished are kept and will be reused.", 10000);
+        else if (s.ok)
+            statusBar()->showMessage(
+                QString("Finished: this run %1, wall clock %2.%3 Heat bars show each brick's share of the pipeline's cost.")
+                    .arg(formatMs(s.total), s.wall > 0 ? formatMs(s.wall) : QString("–"),
+                         m_cacheInfo.hits > 0 ? QString(" ⚡ %1 of %2 bricks reused, saving %3.").arg(m_cacheInfo.hits).arg(m_cacheInfo.hits + m_cacheInfo.misses)
+                                                    .arg(formatMs(m_cacheInfo.savedMs))
+                                              : QString()),
+                10000);
         break;
     }
     }
@@ -1001,7 +1109,7 @@ void MainWindow::closeEvent(QCloseEvent *e)
         e->ignore();
         return;
     }
-    m_session.stop();
+    m_session.shutdown();
     QSettings s;
     s.setValue("ui/geometry", saveGeometry());
     s.setValue("ui/state", saveState(2));

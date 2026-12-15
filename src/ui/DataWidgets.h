@@ -43,7 +43,7 @@ class TimelinePanel : public QWidget {
     Q_OBJECT
 public:
     explicit TimelinePanel(QWidget *parent = nullptr);
-    void refresh(const Graph &g, const QMap<int, NodeStats> &stats, double computeMs, double wallMs);
+    void refresh(const Graph &g, const QMap<int, NodeStats> &stats, double computeMs, double wallMs, const CacheInfo &cache = {});
     void clear();
 signals:
     void nodeActivated(int id);

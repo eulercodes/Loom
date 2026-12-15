@@ -44,7 +44,9 @@ static QVector<double> fromArray(const QJsonArray &a)
 
 QJsonObject NodeStats::toJson() const
 {
-    QJsonObject o{{"ms", ms}, {"type", type}, {"shape", shape}, {"dtype", dtype}, {"bytes", double(bytes)}};
+    QJsonObject o{{"ms", cost()}, {"type", type}, {"shape", shape}, {"dtype", dtype}, {"bytes", double(bytes)}};
+    if (cached)
+        o["cached"] = true;
     if (params)
         o["params"] = double(params);
     if (!preview.isEmpty())
@@ -66,7 +68,8 @@ NodeStats NodeStats::fromJson(const QJsonObject &o)
 {
     NodeStats s;
     s.done = true;
-    s.ms = o["ms"].toDouble();
+    s.ms = s.origMs = o["ms"].toDouble();                       // a saved run records what each step cost
+    s.cached = o["cached"].toBool();
     s.type = o["type"].toString();
     s.shape = o["shape"].toString();
     s.dtype = o["dtype"].toString();
@@ -137,22 +140,166 @@ NodeStats NodeStats::fromSummary(double ms, const QJsonObject &sm)
     return s;
 }
 
-void RunSession::start(const QString &python, const Graph &graph)
+void RunSession::send(const QJsonObject &cmd)
+{
+    if (workerAlive())
+        m_worker->write(QJsonDocument(cmd).toJson(QJsonDocument::Compact) + '\n');
+}
+
+void RunSession::pump(QProcess *p, QByteArray &buf)
+{
+    buf += p->readAllStandardOutput();
+    int nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+        handleLine(buf.left(nl));
+        buf.remove(0, nl + 1);
+    }
+}
+
+void RunSession::ensureWorker(const QString &python)
+{
+    if (workerAlive() && m_workerPython == python)
+        return;
+    if (m_worker) {                                              // a different interpreter, or a dead process: replace it
+        m_expectedExit = true;
+        m_worker->disconnect(this);
+        m_worker->kill();
+        m_worker->deleteLater();
+        m_worker = nullptr;
+        m_expectedExit = false;
+    }
+    m_ready = m_busy = false;
+    m_warmed.clear();
+    m_workerBuf.clear();
+    m_workerPython = python;
+    m_worker = new QProcess(this);
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert("PYTHONUNBUFFERED", "1");
+    env.insert("PYTHONIOENCODING", "utf-8");
+    m_worker->setProcessEnvironment(env);
+    QProcess *w = m_worker;
+    connect(w, &QProcess::readyReadStandardOutput, this, [this, w] { pump(w, m_workerBuf); });
+    connect(w, &QProcess::readyReadStandardError, this, [this, w] {
+        const QString t = QString::fromUtf8(w->readAllStandardError()).trimmed();
+        if (!t.isEmpty())
+            emit log(t);
+    });
+    connect(w, &QProcess::errorOccurred, this, [this, w](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart && w == m_worker) {
+            const bool wasBusy = m_busy;
+            m_busy = m_ready = false;
+            m_worker = nullptr;
+            w->deleteLater();
+            emit workerStopped("could not start Python");
+            if (wasBusy) {
+                emit nodeFailed(-1, "Could not start the environment's Python.", QString());
+                emit finished(false, 0);
+            }
+        }
+    });
+    connect(w, &QProcess::finished, this, [this, w](int code, QProcess::ExitStatus) {
+        if (w != m_worker)
+            return;
+        const bool wasBusy = m_busy, expected = m_expectedExit;
+        m_busy = m_ready = false;
+        m_worker = nullptr;
+        w->deleteLater();
+        emit workerStopped(expected ? "stopped" : QString("exit code %1").arg(code));
+        if (!wasBusy)
+            return;
+        if (expected) {
+            emit cancelled();
+            emit finished(false, m_total);
+        } else {
+            emit nodeFailed(-1, QString("The Python worker stopped unexpectedly (exit code %1). The result cache was lost; "
+                                        "press Run to start a new worker.").arg(code), QString());
+            emit finished(false, m_total);
+        }
+    });
+    w->start(python, {Introspector::extractScript("worker.py")});
+}
+
+void RunSession::start(const QString &python, const Graph &graph, bool fresh)
 {
     if (running())
         return;
-    const QString gpath = QStandardPaths::writableLocation(QStandardPaths::TempLocation) + "/loom-run.json";
-    {
-        QSaveFile f(gpath);
-        if (!f.open(QIODevice::WriteOnly)) {
-            emit log("Cannot write temporary graph file.");
-            emit finished(false, 0);
-            return;
-        }
-        f.write(QJsonDocument(graph.toJson()).toJson(QJsonDocument::Compact));
-        f.commit();
+    ensureWorker(python);
+    m_busy = true;
+    m_total = 0;
+    send({{"cmd", "run"}, {"graph", graph.toJson()}, {"fresh", fresh}});
+}
+
+void RunSession::cancel()
+{
+    if (m_busy)
+        send({{"cmd", "cancel"}});
+    else if (tracing())
+        kill();
+}
+
+void RunSession::kill()
+{
+    if (tracing())
+        m_trace->kill();
+    if (workerAlive() && m_busy) {
+        m_expectedExit = true;
+        m_worker->kill();
     }
-    launch(python, "runner.py", {gpath});
+}
+
+void RunSession::restartWorker()
+{
+    if (!m_worker)
+        return;
+    m_expectedExit = true;
+    QProcess *w = m_worker;
+    w->disconnect(this);
+    m_worker = nullptr;
+    const bool wasBusy = m_busy;
+    m_busy = m_ready = false;
+    m_warmed.clear();
+    w->kill();
+    w->deleteLater();
+    m_expectedExit = false;
+    emit workerStopped("restarted");
+    if (wasBusy) {
+        emit cancelled();
+        emit finished(false, m_total);
+    }
+}
+
+void RunSession::clearCache() { send({{"cmd", "clear_cache"}}); }
+
+void RunSession::warm(const QString &python, const QStringList &modules)
+{
+    QStringList fresh;
+    for (const QString &m : modules)
+        if (!m.isEmpty() && !m_warmed.contains(m))
+            fresh << m;
+    if (fresh.isEmpty())
+        return;
+    ensureWorker(python);
+    for (const QString &m : fresh)
+        m_warmed.insert(m);
+    send({{"cmd", "warm"}, {"modules", QJsonArray::fromStringList(fresh)}});
+}
+
+void RunSession::shutdown()
+{
+    if (m_trace && m_trace->state() != QProcess::NotRunning)
+        m_trace->kill();
+    if (!m_worker)
+        return;
+    QProcess *w = m_worker;
+    m_worker = nullptr;
+    w->disconnect(this);
+    if (w->state() != QProcess::NotRunning) {
+        w->write("{\"cmd\":\"shutdown\"}\n");
+        w->closeWriteChannel();
+        if (!w->waitForFinished(1500))
+            w->kill();
+    }
+    w->deleteLater();
 }
 
 void RunSession::startTrace(const QString &python, const QString &modelPath, const QString &inputShape)
@@ -162,48 +309,34 @@ void RunSession::startTrace(const QString &python, const QString &modelPath, con
     QStringList args{"trace", modelPath};
     if (!inputShape.isEmpty())
         args << "--shape" << inputShape;
-    launch(python, "inspect_model.py", args);
+    launchTrace(python, "inspect_model.py", args);
 }
 
-void RunSession::launch(const QString &python, const QString &script, const QStringList &args)
+void RunSession::launchTrace(const QString &python, const QString &script, const QStringList &args)
 {
     m_failed = false;
-    m_buf.clear();
+    m_traceBuf.clear();
     m_total = 0;
-    delete m_proc;
-    m_proc = new QProcess(this);
+    delete m_trace;
+    m_trace = new QProcess(this);
     auto env = QProcessEnvironment::systemEnvironment();
     env.insert("PYTHONUNBUFFERED", "1");
     env.insert("PYTHONIOENCODING", "utf-8");
-    m_proc->setProcessEnvironment(env);
-    connect(m_proc, &QProcess::readyReadStandardOutput, this, [this] {
-        m_buf += m_proc->readAllStandardOutput();
-        int nl;
-        while ((nl = m_buf.indexOf('\n')) >= 0) {
-            handleLine(m_buf.left(nl));
-            m_buf.remove(0, nl + 1);
-        }
-    });
-    connect(m_proc, &QProcess::readyReadStandardError, this, [this] {
-        emit log(QString::fromUtf8(m_proc->readAllStandardError()).trimmed());
-    });
-    connect(m_proc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
+    m_trace->setProcessEnvironment(env);
+    QProcess *p = m_trace;
+    connect(p, &QProcess::readyReadStandardOutput, this, [this, p] { pump(p, m_traceBuf); });
+    connect(p, &QProcess::readyReadStandardError, this, [this, p] { emit log(QString::fromUtf8(p->readAllStandardError()).trimmed()); });
+    connect(p, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart) {
             emit log("Could not start the environment's Python.");
             emit finished(false, 0);
         }
     });
-    connect(m_proc, &QProcess::finished, this, [this](int code, QProcess::ExitStatus) {
+    connect(p, &QProcess::finished, this, [this](int code, QProcess::ExitStatus) {
         if (!m_failed && code != 0)
             emit finished(false, m_total);
     });
-    m_proc->start(python, QStringList{Introspector::extractScript(script)} + args);
-}
-
-void RunSession::stop()
-{
-    if (running())
-        m_proc->kill();
+    p->start(python, QStringList{Introspector::extractScript(script)} + args);
 }
 
 void RunSession::handleLine(const QByteArray &line)
@@ -215,7 +348,10 @@ void RunSession::handleLine(const QByteArray &line)
         return;
     }
     const QString ev = o["event"].toString();
-    if (ev == "plan") {
+    if (ev == "ready") {
+        m_ready = true;
+        emit workerStarted();
+    } else if (ev == "plan") {
         QVector<int> order;
         for (const auto &v : o["order"].toArray())
             order << v.toInt();
@@ -225,7 +361,10 @@ void RunSession::handleLine(const QByteArray &line)
     } else if (ev == "start") {
         emit nodeStarted(o["id"].toInt());
     } else if (ev == "done") {
-        emit nodeDone(o["id"].toInt(), NodeStats::fromSummary(o["ms"].toDouble(), o["summary"].toObject()));
+        NodeStats s = NodeStats::fromSummary(o["ms"].toDouble(), o["summary"].toObject());
+        s.cached = o["cached"].toBool();
+        s.origMs = s.cached ? o["orig_ms"].toDouble() : s.ms;
+        emit nodeDone(o["id"].toInt(), s);
     } else if (ev == "progress") {
         TrainPoint p;
         p.epoch = o["epoch"].toInt();
@@ -236,14 +375,30 @@ void RunSession::handleLine(const QByteArray &line)
         p.metricName = o["metric_name"].toString();
         p.ms = o["ms"].toDouble();
         emit progress(o["id"].toInt(), p);
+    } else if (ev == "log") {
+        emit log(o["text"].toString());
     } else if (ev == "error") {
         m_failed = true;
+        m_busy = false;
         emit nodeFailed(o["id"].isNull() ? -1 : o["id"].toInt(), o["message"].toString(), o["trace"].toString());
-        if (o.contains("trace"))
-            emit log(o["trace"].toString());
+        emit finished(false, m_total);
+    } else if (ev == "cancelled") {
+        m_busy = false;
+        emit cancelled();
         emit finished(false, m_total);
     } else if (ev == "finished") {
         m_total = o["total_ms"].toDouble();
+        m_busy = false;
+        const QJsonObject c = o["cache"].toObject();
+        if (!c.isEmpty()) {
+            CacheInfo ci;
+            ci.hits = c["hits"].toInt();
+            ci.misses = c["misses"].toInt();
+            ci.entries = c["entries"].toInt();
+            ci.bytes = qint64(c["bytes"].toDouble());
+            ci.savedMs = c["saved_ms"].toDouble();
+            emit cacheInfo(ci);
+        }
         emit finished(true, m_total);
     }
 }

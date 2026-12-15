@@ -27,9 +27,10 @@ public:
 
     void loadFile(const QString &path);
     void openModelFile(const QString &path);           // ONNX: graph first, then Run traces it
-    void run();
+    void run(bool fresh = false);                      // fresh: ignore the result cache
     void showPanel(const QString &name);               // timeline | code | data | insights | log
     void selectNode(int id);
+    void tweakParam(int id, const QString &name, const QString &value);   // docs/screenshot tooling
     void setPace(int ms) { m_pace->setCurrentIndex(ms == 0 ? 0 : (ms < 800 ? 1 : 2)); }
     void fitView() { m_graph.nodes().size() > 12 ? m_view->showStart() : m_view->fitAll(); }
     void replay();
@@ -51,6 +52,7 @@ private:
         QString msg, trace;
         bool ok = true;
         double total = 0, wall = 0;
+        bool stopped = false;
         TrainPoint pt;
     };
 
@@ -66,6 +68,9 @@ private:
     void refreshTimeline();
     void updateClock();
     void applyHeat();
+    void stopRun();
+    void warmWorker();
+    QStringList modulesToWarm() const;
 
     // editing
     void commitEdit(const QString &what, const QString &mergeKey = QString());
@@ -109,6 +114,10 @@ private:
     QMap<int, NodeStats> m_stats;    // everything the run produced (analysis, saving)
     QMap<int, NodeStats> m_shown;    // what the screen has revealed so far (slow-motion replay)
     double m_computeMs = 0, m_wallMs = 0;
+    CacheInfo m_cacheInfo;                           // what the last run reused
+    bool m_stopRequested = false, m_wasCancelled = false;
+    QTimer m_warmTimer;
+    QAction *m_actWarm = nullptr;
 
     CanvasScene *m_scene = nullptr;
     CanvasView *m_view = nullptr;

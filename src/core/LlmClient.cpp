@@ -47,7 +47,7 @@ QString LlmClient::buildPrompt(const Graph &g, const QVector<Finding> &findings,
                            .arg(id).arg(n.brick.id, n.brick.kind, n.brick.category, in.join(", "), kv.join(", "));
         if (stats.contains(id)) {
             const NodeStats &s = stats[id];
-            line += QString(" -> %1 %2 in %3 ms").arg(s.type, s.shape).arg(s.ms, 0, 'f', 1);
+            line += QString(" -> %1 %2 in %3 ms%4").arg(s.type, s.shape).arg(s.cost(), 0, 'f', 1).arg(s.cached ? " (reused from cache)" : "");
             if (s.bytes >= 0)
                 line += QString(", %1 KB").arg(s.bytes / 1024);
             if (s.hasValues)

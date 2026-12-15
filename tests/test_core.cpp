@@ -3,6 +3,7 @@
 #include "core/History.h"
 #include "core/BrickLibrary.h"
 #include "core/LlmClient.h"
+#include "core/RunSession.h"
 #include "core/VenvManager.h"
 #include "core/Resources.h"
 #include <cmath>
@@ -40,6 +41,57 @@ static Graph loadExample(const QString &name)
         qFatal("cannot open %s", qPrintable(f.fileName()));
     return Graph::fromJson(QJsonDocument::fromJson(f.readAll()).object());
 }
+
+namespace {
+// ───────────── helpers for the worker tests (a real Python, standard library only) ─────────────
+QJsonObject wnode(int id, const QString &target, const QJsonObject &params = {})
+{
+    return {{"id", id}, {"target", target}, {"kind", "function"}, {"title", target.section('.', -1)}, {"category", ""},
+            {"package", "t"}, {"x", 0}, {"y", 0}, {"params", params}};
+}
+
+QString workerCode(const QString &counter)
+{
+    return QString("COUNTER = %1\n"
+                   "def tick(x=None, value=1):\n    open(COUNTER, 'a').write('x')\n    return value\n"
+                   "def add(a, b=0, k=0):\n    return a + b + k\n"
+                   "def slow(x=None, seconds=0.4):\n    import time\n    time.sleep(seconds)\n    return 1\n"
+                   "def die(x=None):\n    import os\n    os._exit(3)\n")
+        .arg("'" + counter + "'");
+}
+
+Graph workerGraph(const QString &code, const QJsonObject &addParams = {})
+{
+    QJsonArray nodes{wnode(1, "loom_custom.tick"), wnode(2, "loom_custom.tick", {{"value", "10"}}),
+                     wnode(3, "loom_custom.add", addParams)};
+    QJsonArray edges{QJsonObject{{"from", 1}, {"to", 3}}, QJsonObject{{"from", 2}, {"to", 3}}};
+    return Graph::fromJson({{"format", "loom-graph"}, {"nodes", nodes}, {"edges", edges}, {"custom_code", code}});
+}
+
+struct RunLog {
+    QMap<int, bool> cached;
+    CacheInfo cache;
+    bool finished = false, ok = false, cancelled = false;
+    QString failure;
+};
+
+void watch(RunSession &s, RunLog &l)
+{
+    l = RunLog();
+    QObject::connect(&s, &RunSession::nodeDone, &s, [&l](int id, const NodeStats &st) { l.cached[id] = st.cached; });
+    QObject::connect(&s, &RunSession::cacheInfo, &s, [&l](const CacheInfo &c) { l.cache = c; });
+    QObject::connect(&s, &RunSession::cancelled, &s, [&l] { l.cancelled = true; });
+    QObject::connect(&s, &RunSession::nodeFailed, &s, [&l](int, const QString &m, const QString &) { l.failure = m; });
+    QObject::connect(&s, &RunSession::finished, &s, [&l](bool ok, double) { l.finished = true; l.ok = ok; });
+}
+
+int ticks(const QString &path)
+{
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? int(f.size()) : 0;
+}
+
+} // namespace
 
 class CoreTest : public QObject {
     Q_OBJECT
@@ -591,6 +643,184 @@ private slots:
         const QPointF p1 = bad.node(1)->pos;
         QVERIFY(!bad.autoLayout());
         QCOMPARE(bad.node(1)->pos, p1);
+    }
+
+    // ───────────── 0.4: cache semantics and the persistent worker ─────────────
+    void cachedStatsKeepTheirRealCostAndRoundTrip()
+    {
+        NodeStats s;
+        s.done = true; s.ms = 0.1; s.cached = true; s.origMs = 800;
+        QCOMPARE(s.cost(), 800.0);                                   // judged by what it cost, not by this run's near-zero time
+        NodeStats fresh; fresh.ms = 12;
+        QCOMPARE(fresh.cost(), 12.0);
+        const NodeStats r = NodeStats::fromJson(QJsonDocument::fromJson(QJsonDocument(s.toJson()).toJson()).object());
+        QCOMPARE(r.cost(), 800.0);                                   // a saved run records the cost
+        QVERIFY(r.cached);
+    }
+
+    void analyzerJudgesCachedBricksByTheirOriginalCost()
+    {
+        Graph g = loadExample("clean_pipeline.loom.json");
+        QMap<int, NodeStats> st;
+        for (const Node &n : g.nodes()) { st[n.id].done = true; st[n.id].ms = 10; }
+        st[1].cached = true; st[1].ms = 0.05; st[1].origMs = 9000;   // an expensive brick that was reused this time
+        bool hit = false;
+        for (const Finding &f : Analyzer::analyze(g, st))
+            hit |= f.kind == "bottleneck" && f.nodes.contains(1);
+        QVERIFY(hit);
+    }
+
+    void alwaysRerunSurvivesSaveCopyAndPaste()
+    {
+        Graph g = loadExample("clean_pipeline.loom.json");
+        QVERIFY(!g.node(3)->noCache);
+        g.node(3)->noCache = true;
+        const Graph r = Graph::fromJson(QJsonDocument::fromJson(QJsonDocument(g.toJson()).toJson()).object());
+        QVERIFY(r.node(3)->noCache);
+        QVERIFY(!r.node(2)->noCache);
+        QVERIFY(!g.toJson()["nodes"].toArray().at(1).toObject().contains("cache"));   // only written when it is false
+        Graph h = g;
+        const QVector<int> ids = h.paste(g.subgraph({3}), QPointF(5, 5));
+        QVERIFY(h.node(ids[0])->noCache);
+    }
+
+    void persistentWorkerReusesUnchangedBricksAcrossRuns()
+    {
+        const QStringList pys = VenvManager::findBasePythons();
+        if (pys.isEmpty())
+            QSKIP("no system Python on PATH");
+        QTemporaryDir tmp;
+        const QString counter = tmp.path() + "/ticks.txt", py = pys.first(), code = workerCode(counter);
+        RunSession s;
+        RunLog l;
+        watch(s, l);
+
+        s.start(py, workerGraph(code));
+        QTRY_VERIFY_WITH_TIMEOUT(l.finished, 60000);
+        QVERIFY(l.ok);
+        QCOMPARE(ticks(counter), 2);
+        QVERIFY(!l.cached[1] && !l.cached[2] && !l.cached[3]);
+        QVERIFY(s.workerReady());
+
+        l = RunLog();
+        s.start(py, workerGraph(code));                              // identical: nothing should execute
+        QTRY_VERIFY_WITH_TIMEOUT(l.finished, 60000);
+        QCOMPARE(ticks(counter), 2);
+        QVERIFY(l.cached[1] && l.cached[2] && l.cached[3]);
+        QCOMPARE(l.cache.hits, 3);
+        QCOMPARE(l.cache.misses, 0);
+
+        l = RunLog();
+        s.start(py, workerGraph(code, {{"k", "5"}}));                // only the last brick changed
+        QTRY_VERIFY_WITH_TIMEOUT(l.finished, 60000);
+        QVERIFY(l.cached[1] && l.cached[2] && !l.cached[3]);
+        QCOMPARE(ticks(counter), 2);
+
+        l = RunLog();
+        s.start(py, workerGraph(code), /*fresh=*/true);              // "Re-run everything"
+        QTRY_VERIFY_WITH_TIMEOUT(l.finished, 60000);
+        QVERIFY(!l.cached[1] && !l.cached[2] && !l.cached[3]);
+        QCOMPARE(ticks(counter), 4);
+        s.shutdown();
+    }
+
+    void stopIsCooperativeAndKeepsTheCache()
+    {
+        const QStringList pys = VenvManager::findBasePythons();
+        if (pys.isEmpty())
+            QSKIP("no system Python on PATH");
+        QTemporaryDir tmp;
+        const QString py = pys.first(), code = workerCode(tmp.path() + "/t.txt");
+        QJsonArray nodes, edges;
+        for (int i = 1; i <= 6; ++i) {
+            nodes.append(wnode(i, "loom_custom.slow", {{"seconds", "0.5"}}));
+            if (i > 1)
+                edges.append(QJsonObject{{"from", i - 1}, {"to", i}});
+        }
+        const Graph chain = Graph::fromJson({{"format", "loom-graph"}, {"nodes", nodes}, {"edges", edges}, {"custom_code", code}});
+        RunSession s;
+        RunLog l;
+        watch(s, l);
+        int started = 0;
+        QObject::connect(&s, &RunSession::nodeStarted, &s, [&](int) { if (++started == 2) s.cancel(); });
+        s.start(py, chain);
+        QTRY_VERIFY_WITH_TIMEOUT(l.finished, 60000);
+        QVERIFY(l.cancelled);
+        QVERIFY(!l.ok);
+        QVERIFY(l.cached.size() < 6);                                // stopped part-way
+        QVERIFY(s.workerAlive());                                    // ...without losing the worker
+
+        l = RunLog();
+        s.start(py, chain);
+        QTRY_VERIFY_WITH_TIMEOUT(l.finished, 60000);
+        QVERIFY(l.ok);
+        QVERIFY(l.cached[1]);                                        // what finished before Stop was kept
+        s.shutdown();
+    }
+
+    void killAndCrashAreReportedAndTheNextRunRecovers()
+    {
+        const QStringList pys = VenvManager::findBasePythons();
+        if (pys.isEmpty())
+            QSKIP("no system Python on PATH");
+        QTemporaryDir tmp;
+        const QString py = pys.first(), code = workerCode(tmp.path() + "/t.txt");
+        RunSession s;
+        RunLog l;
+        watch(s, l);
+
+        QJsonArray nodes{wnode(1, "loom_custom.tick"), wnode(2, "loom_custom.die")};
+        QJsonArray edges{QJsonObject{{"from", 1}, {"to", 2}}};
+        s.start(py, Graph::fromJson({{"format", "loom-graph"}, {"nodes", nodes}, {"edges", edges}, {"custom_code", code}}));
+        QTRY_VERIFY_WITH_TIMEOUT(l.finished, 60000);
+        QVERIFY(!l.ok);
+        QVERIFY2(l.failure.contains("stopped unexpectedly") && l.failure.contains("exit code 3"), qPrintable(l.failure));
+        QVERIFY(!s.workerAlive());
+
+        l = RunLog();
+        s.start(py, workerGraph(code));                              // a new worker starts by itself
+        QTRY_VERIFY_WITH_TIMEOUT(l.finished, 60000);
+        QVERIFY(l.ok);
+
+        QJsonArray slowNodes{wnode(1, "loom_custom.slow", {{"seconds", "30"}})};
+        l = RunLog();
+        s.start(py, Graph::fromJson({{"format", "loom-graph"}, {"nodes", slowNodes}, {"edges", QJsonArray()}, {"custom_code", code}}));
+        QObject::connect(&s, &RunSession::nodeStarted, &s, [&s](int) { s.kill(); });   // a brick that never ends: force it
+        QTRY_VERIFY_WITH_TIMEOUT(l.finished, 30000);
+        QVERIFY(l.cancelled);
+        QVERIFY(!s.workerAlive());
+        s.shutdown();
+    }
+
+    // ───────────── security hygiene ─────────────
+    void scratchDirIsPrivateStableAndUnpredictable()
+    {
+        const QString d = Introspector::scratchDir();
+        QVERIFY(QDir(d).exists());
+        QCOMPARE(Introspector::scratchDir(), d);                     // one per process
+        QVERIFY2(QFileInfo(d).fileName().startsWith("loom-") && QFileInfo(d).fileName().size() > 8, qPrintable(d));
+#ifdef Q_OS_UNIX
+        const QFileDevice::Permissions others = QFileDevice::ReadGroup | QFileDevice::WriteGroup | QFileDevice::ExeGroup
+                                                | QFileDevice::ReadOther | QFileDevice::WriteOther | QFileDevice::ExeOther;
+        QVERIFY2(!(QFileInfo(d).permissions() & others), "the scratch directory must be readable by its owner only");
+#endif
+    }
+
+    void noSourceFileUsesTheSharedTempDirectoryDirectly()
+    {
+        // Regression guard: temporary files go through Introspector::scratchDir(), never /tmp/<fixed name>.
+        QStringList offenders;
+        QDirIterator it(QStringLiteral(LOOM_SOURCE_DIR "/src"), {"*.cpp", "*.h"}, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString path = it.next();
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::ReadOnly));
+            const QString text = QString::fromUtf8(f.readAll());
+            const bool isScratch = path.endsWith("core/Introspector.cpp");          // the one place allowed to ask for it
+            if (text.contains("TempLocation") || (!isScratch && text.contains("tempPath()")))
+                offenders << path.mid(path.indexOf("/src/") + 1);
+        }
+        QVERIFY2(offenders.isEmpty(), qPrintable("use Introspector::scratchDir(): " + offenders.join(", ")));
     }
 
     void pythonExportMentionsEveryBrick()

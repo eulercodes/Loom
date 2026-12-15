@@ -108,17 +108,17 @@ QVector<Finding> Analyzer::analyze(const Graph &g, const QMap<int, NodeStats> &s
     // 5. Runtime bottlenecks
     double total = 0;
     for (const NodeStats &s : stats)
-        total += s.ms;
+        total += s.cost();
     for (auto it = stats.begin(); it != stats.end(); ++it) {
         if (!g.node(it.key()))
             continue;
         const NodeStats &s = it.value();
-        if (total > 0 && s.ms >= 50 && s.ms / total >= 0.4)
+        if (total > 0 && s.cost() >= 50 && s.cost() / total >= 0.4)
             out.push_back({Finding::Warning, "bottleneck",
-                           QString("%1 takes %2% of the run").arg(label(it.key())).arg(qRound(100 * s.ms / total)),
+                           QString("%1 takes %2% of the run").arg(label(it.key())).arg(qRound(100 * s.cost() / total)),
                            QString("%1 ms of %2 ms in total. Consider subsampling, a cheaper estimator, "
                                    "caching the result or moving it out of the loop.")
-                               .arg(s.ms, 0, 'f', 0).arg(total, 0, 'f', 0),
+                               .arg(s.cost(), 0, 'f', 0).arg(total, 0, 'f', 0),
                            {it.key()}});
         if (s.bytes > 256LL * 1024 * 1024)
             out.push_back({Finding::Warning, "bottleneck",

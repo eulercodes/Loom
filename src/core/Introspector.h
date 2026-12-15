@@ -18,6 +18,9 @@ public:
     bool busy() const { return m_proc && m_proc->state() != QProcess::NotRunning; }
 
     static QString extractScript(const QString &resourceName);  // -> path on disk
+    // A directory only this process can read or write, with an unpredictable name, removed on exit. Every temporary
+    // file goes here: predictable names in the shared temp directory invite races and symlink attacks.
+    static QString scratchDir();
 
 public slots:
     void scan(const QString &python, const QString &module);

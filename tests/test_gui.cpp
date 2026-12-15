@@ -186,6 +186,47 @@ private slots:
         QVERIFY(w->m_shown[5].error.contains("boom"));
     }
 
+    void cachedResultsKeepTheirRealCostInTheTimelineAndBadge()
+    {
+        NodeStats st;
+        st.done = true; st.ms = 0.1; st.cached = true; st.origMs = 800; st.type = "ndarray"; st.shape = "(3, 4)";
+        w->m_stats[3] = st;
+        MainWindow::Step d(MainWindow::Step::Done);
+        d.a = 3;
+        d.stats = st;
+        w->applyStep(d);
+        QCOMPARE(w->m_shown[3].cost(), 800.0);
+        QVERIFY(w->m_scene->nodeItem(3)->toolTip().contains("Reused from the cache"));
+    }
+
+    void alwaysRerunIsAnUndoableEdit()
+    {
+        w->m_graph.node(3)->noCache = true;
+        w->m_scene->nodeItem(3)->setNoCache(true);
+        w->commitEdit("Always re-run StandardScaler");
+        QVERIFY(w->isWindowModified());
+        w->undo();
+        QVERIFY(!w->m_graph.node(3)->noCache);
+        w->redo();
+        QVERIFY(w->m_graph.node(3)->noCache);
+    }
+
+    void stopWithNothingRunningIsHarmless()
+    {
+        w->stopRun();
+        QVERIFY(w->m_actRun->isEnabled());
+        QVERIFY(!w->m_stopRequested);
+    }
+
+    void onlyThePackagesOfBricksOnTheCanvasAreWarmed()
+    {
+        const QStringList mods = w->modulesToWarm();
+        QVERIFY(mods.contains("sklearn"));
+        QVERIFY(mods.contains("sklearn.preprocessing"));
+        QVERIFY(!mods.contains("loom"));                              // built-in glue needs no import
+        QVERIFY(!mods.contains("torch"));                             // not on the canvas, so not loaded
+    }
+
     void aRunLevelErrorWithoutABrickOnlyLogs()
     {
         MainWindow::Step st(MainWindow::Step::Fail);

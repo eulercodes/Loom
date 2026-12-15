@@ -25,9 +25,21 @@ Dispatch rules for a brick given the outputs of its upstream bricks (inputs):
 An edge may carry "slot": an int picks inputs[slot] of a tuple/list output; "obj" passes the fitted
 object (or the function itself) instead of the transformed data.
 """
-import ast, importlib, json, linecache, sys, time, traceback, types
+import ast, copy, hashlib, importlib, json, linecache, os, sys, threading, time, traceback, types, uuid
+from collections import OrderedDict
 
 OBJECTS = {}   # node id -> fitted / constructed object (or function) for "obj" edges
+CANCEL = threading.Event()   # set by the worker when the user presses Stop
+CACHE_SCHEMA = 1
+
+
+class Cancelled(Exception):
+    """Raised at a safe point (between bricks, between epochs) after the user pressed Stop."""
+
+
+def check_cancel():
+    if CANCEL.is_set():
+        raise Cancelled()
 
 
 def clean(v):
@@ -102,6 +114,8 @@ def preview_of(x, a):
     try:
         if hasattr(x, "head") and hasattr(x, "to_string"):
             return x.head(6).to_string(max_cols=8)[:700]
+        if a is not None and a.ndim == 0:             # a plain number: show it as it is
+            return repr(x)[:300]
         if a is not None and a.size:
             np = try_import("numpy")
             v = a if a.ndim <= 1 else a.reshape(a.shape[0], -1)
@@ -165,6 +179,99 @@ def summarize(x):
     if n:
         s["params"] = n
     return s
+
+
+# ───────────────────────────── result cache ─────────────────────────────
+
+class Cache:
+    """Results of bricks, keyed by a hash of the brick's definition and everything upstream of it.
+    Least-recently-used entries are evicted once the estimated size passes the budget."""
+
+    def __init__(self, budget_bytes=1 << 30):
+        self.d, self.bytes, self.budget = OrderedDict(), 0, budget_bytes
+
+    def get(self, key):
+        e = self.d.get(key)
+        if e is not None:
+            self.d.move_to_end(key)
+        return e
+
+    def put(self, key, entry):
+        size = int(entry.get("bytes", 0))
+        if size > self.budget:                         # a single huge result: do not cache it, do not evict others
+            return False
+        old = self.d.pop(key, None)
+        if old:
+            self.bytes -= int(old.get("bytes", 0))
+        self.d[key] = entry
+        self.bytes += size
+        while self.bytes > self.budget and len(self.d) > 1:
+            _, ev = self.d.popitem(last=False)
+            self.bytes -= int(ev.get("bytes", 0))
+        return True
+
+    def clear(self):
+        self.d.clear()
+        self.bytes = 0
+
+
+def estimate_bytes(summary):
+    return int(summary.get("bytes", 0) or 0) + 4 * int(summary.get("params", 0) or 0) + 512
+
+
+def file_fingerprints(params):
+    """(param, path, mtime, size) for every parameter that names an existing file, so editing the file on disk
+    invalidates the brick that reads it."""
+    out = []
+    for k in sorted(params):
+        v = params[k]
+        for x in (v if isinstance(v, (list, tuple)) else [v]):
+            if isinstance(x, str) and 0 < len(x) < 4096:
+                try:
+                    if os.path.isfile(x):
+                        st = os.stat(x)
+                        out.append((k, x, st.st_mtime_ns, st.st_size))
+                except OSError:
+                    pass
+    return out
+
+
+def compute_keys(graph, nodes, edges, order):
+    code_hash = hashlib.sha256((graph.get("custom_code") or "").encode()).hexdigest()
+    keys = {}
+    for nid in order:
+        n = nodes[nid]
+        parts = [CACHE_SCHEMA, n["target"], n.get("kind", ""), sorted((n.get("params") or {}).items()),
+                 file_fingerprints(parse_params(n)), is_reference(n, edges)]
+        if n["target"].startswith("loom_custom."):
+            parts.append(code_hash)                       # editing the custom code invalidates every custom brick
+        if n.get("cache") is False:
+            parts.append(uuid.uuid4().hex)                # "always re-run": a new key every time, and so downstream too
+        parts.append([(keys[e["from"]], e.get("slot")) for e in edges if e["to"] == nid])
+        keys[nid] = hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()
+    return keys
+
+
+NO_COPY = {"loom.Predict", "loom.Transform", "loom.Select", "loom.Show"}
+
+
+def model_like(x):
+    if isinstance(x, (type, types.ModuleType)):
+        return False
+    return any(hasattr(x, a) for a in ("fit", "partial_fit", "parameters", "state_dict"))
+
+
+def protect(x):
+    """A brick that mutates a model (Train, fit) must never mutate the copy held by the cache: a later run
+    would silently continue training instead of starting fresh. Data is trusted not to be modified in place."""
+    if not model_like(x):
+        return x
+    try:
+        return copy.deepcopy(x)
+    except Exception as exc:  # noqa: BLE001
+        emit(event="log", text=f"could not copy a {type(x).__name__} for protection ({exc}); "
+                               "if it is modified, mark the brick that creates it 'Always re-run'")
+        return x
 
 
 # ───────────────────────────── helpers ─────────────────────────────
@@ -300,6 +407,7 @@ def build_model(node, members, nodes, edges, order, results):
                 super().__init__()
                 self.layers = nn.ModuleDict({str(i): s[1] for i, s in spec.items()
                                              if s[0] == "mod" and isinstance(s[1], nn.Module)})
+            self._plain = {i: sp for i, sp in spec.items() if not (nn and sp[0] == "mod" and isinstance(sp[1], nn.Module))}
             self._trace = None
 
         if not nn:
@@ -313,7 +421,11 @@ def build_model(node, members, nodes, edges, order, results):
                 for e in in_edges[i]:
                     src = e["from"]
                     args.append(pick(vals[src] if src in vals else results[src], e.get("slot"), src))
-                kind, callee, params = spec[i]
+                layers = getattr(self, "layers", None)
+                if layers is not None and str(i) in layers:      # from the instance, not the closure: copies stay independent
+                    kind, callee, params = "mod", layers[str(i)], None
+                else:
+                    kind, callee, params = self._plain[i]
                 t0 = time.perf_counter()
                 out = callee(*args, **params) if kind == "fn" else callee(*args)
                 vals[i] = out
@@ -324,16 +436,22 @@ def build_model(node, members, nodes, edges, order, results):
     GraphModule.__name__ = GraphModule.__qualname__ = "LoomModel"
     model = GraphModule()
 
+    rec = []                                        # what the dry run reported, replayed when the model comes from the cache
+
+    def say(**ev):
+        emit(**ev)
+        rec.append(ev)
+
     def trace(i, out, ms, srcs):                    # animate the dry run, layer by layer
         for s in srcs:
-            emit(event="flow", src=s, dst=i)
-        emit(event="start", id=i)
-        emit(event="done", id=i, ms=round(ms, 3), summary=summarize(out))
+            say(event="flow", src=s, dst=i)
+        say(event="start", id=i)
+        say(event="done", id=i, ms=round(ms, 3), summary=summarize(out))
 
     batch = [dry_batch(nodes[i], edges, results) for i in input_ids]
     for i, b in zip(input_ids, batch):
-        emit(event="start", id=i)
-        emit(event="done", id=i, ms=0.0, summary=summarize(b))
+        say(event="start", id=i)
+        say(event="done", id=i, ms=0.0, summary=summarize(b))
     model._trace = trace
     try:
         if torch:
@@ -343,7 +461,7 @@ def build_model(node, members, nodes, edges, order, results):
             model(*batch)
     finally:
         model._trace = None
-    return model
+    return model, rec
 
 
 # ───────────────────────────── training ─────────────────────────────
@@ -359,6 +477,7 @@ def train(model, X, y, p, loss_fn, progress):
     if hasattr(model, "partial_fit"):
         classes = np.unique(as_array(y)) if (np is not None and y is not None) else None
         for ep in range(1, epochs + 1):
+            check_cancel()
             t0 = time.perf_counter()
             try:
                 model.partial_fit(X, y, classes=classes) if ep == 1 and classes is not None else model.partial_fit(X, y)
@@ -423,6 +542,7 @@ def train_torch(torch, model, X, y, p, loss_fn, progress):
         return loss_fn(out, yb), out
 
     for ep in range(1, epochs + 1):
+        check_cancel()
         t0 = time.perf_counter()
         model.train()
         order = tr[torch.randperm(len(tr), device=dev)]
@@ -465,6 +585,8 @@ def train_keras(model, X, y, p, progress):
     t = {"t0": time.perf_counter()}
 
     def on_end(ep, logs):
+        if CANCEL.is_set():
+            model.stop_training = True                 # keras stops after this epoch; we raise right after fit()
         now = time.perf_counter()
         acc = logs.get("val_accuracy", logs.get("accuracy"))
         progress(epoch=ep + 1, epochs=epochs, loss=num(logs.get("loss")), val_loss=num(logs.get("val_loss")),
@@ -473,6 +595,7 @@ def train_keras(model, X, y, p, progress):
     model.fit(as_array(X), as_array(y), epochs=epochs, batch_size=int(p.get("batch_size", 32)),
               validation_split=float(p.get("val_split", 0.0)), verbose=0,
               callbacks=[keras.callbacks.LambdaCallback(on_epoch_end=on_end)])
+    check_cancel()
     return model
 
 
@@ -521,8 +644,10 @@ def run_node(node, inputs):
     return inst
 
 
-def main():
-    graph = json.load(open(sys.argv[1], encoding="utf-8"))
+def execute(graph, cache=None, fresh=False):
+    """Runs a graph and streams events. With a Cache, bricks whose definition and upstream are unchanged
+    since an earlier run are not executed again; their stored results are reused ("cached": true)."""
+    OBJECTS.clear()
     nodes = {n["id"]: n for n in graph["nodes"]}
     edges = graph["edges"]
     if graph.get("custom_code"):
@@ -538,43 +663,82 @@ def main():
         return 1
     regions = model_regions(graph["nodes"], edges)
     owned = set().union(*regions.values()) if regions else set()
+    if cache is not None and fresh:
+        cache.clear()
+    keys = compute_keys(graph, nodes, edges, order)
     emit(event="plan", order=[i for i in order if i not in owned])
     results, t_all = {}, time.perf_counter()
-    for nid in order:
-        if nid in owned:
-            continue
-        node = nodes[nid]
-        in_edges = [e for e in edges if e["to"] == nid]
-        for e in in_edges:
-            emit(event="flow", src=e["from"], dst=nid)
-        emit(event="start", id=nid)
-        t0 = time.perf_counter()
-        try:
-            target = node["target"]
-            if target == "loom.Model":                   # its inputs are the layers it owns, not results
-                out = build_model(node, regions[nid], nodes, edges, order, results)
-                inputs = []
-            else:
-                inputs = [pick(results[e["from"]], e.get("slot"), e["from"]) for e in in_edges]
-            if target == "loom.Model":
-                pass
-            elif target == "loom.Train":
-                out = train(inputs[0], inputs[1] if len(inputs) > 1 else None, inputs[2] if len(inputs) > 2 else None,
-                            parse_params(node), inputs[3] if len(inputs) > 3 else None,
-                            lambda **kw: emit(event="progress", id=nid, **kw))
-            elif is_reference(node, edges):
-                out = make_reference(node)
-                OBJECTS[nid] = out
-            else:
-                out = run_node(node, inputs)
-        except BaseException as exc:  # noqa: BLE001
-            emit(event="error", id=nid, message=f"{type(exc).__name__}: {exc}", trace=user_trace(exc))
-            return 1
-        ms = (time.perf_counter() - t0) * 1000.0
-        results[nid] = out
-        emit(event="done", id=nid, ms=round(ms, 3), summary=summarize(out))
-    emit(event="finished", total_ms=round((time.perf_counter() - t_all) * 1000.0, 3))
+    hits = misses = 0
+    saved = 0.0
+    try:
+        for nid in order:
+            if nid in owned:
+                continue
+            check_cancel()
+            node = nodes[nid]
+            in_edges = [e for e in edges if e["to"] == nid]
+            for e in in_edges:
+                emit(event="flow", src=e["from"], dst=nid)
+            emit(event="start", id=nid)
+            entry = cache.get(keys[nid]) if cache is not None else None
+            if entry is not None:                                  # unchanged since an earlier run: reuse it
+                results[nid] = entry["value"]
+                if entry["has_obj"]:
+                    OBJECTS[nid] = entry["obj"]
+                for ev in entry.get("rec", []):                    # a model's layers report again, marked as cached
+                    if ev["event"] == "done":
+                        emit(**{**ev, "cached": True, "orig_ms": ev["ms"], "ms": 0.0})
+                    else:
+                        emit(**ev)
+                emit(event="done", id=nid, ms=0.0, orig_ms=entry["ms"], cached=True, summary=entry["summary"])
+                hits += 1
+                saved += entry["ms"]
+                continue
+            t0 = time.perf_counter()
+            rec = []
+            try:
+                target = node["target"]
+                if target == "loom.Model":                   # its inputs are the layers it owns, not results
+                    out, rec = build_model(node, regions[nid], nodes, edges, order, results)
+                else:
+                    inputs = [pick(results[e["from"]], e.get("slot"), e["from"]) for e in in_edges]
+                    if target not in NO_COPY:
+                        inputs = [protect(x) for x in inputs]
+                    if target == "loom.Train":
+                        out = train(inputs[0], inputs[1] if len(inputs) > 1 else None, inputs[2] if len(inputs) > 2 else None,
+                                    parse_params(node), inputs[3] if len(inputs) > 3 else None,
+                                    lambda **kw: emit(event="progress", id=nid, **kw))
+                    elif is_reference(node, edges):
+                        out = make_reference(node)
+                        OBJECTS[nid] = out
+                    else:
+                        out = run_node(node, inputs)
+            except Cancelled:
+                raise
+            except BaseException as exc:  # noqa: BLE001
+                emit(event="error", id=nid, message=f"{type(exc).__name__}: {exc}", trace=user_trace(exc))
+                return 1
+            ms = (time.perf_counter() - t0) * 1000.0
+            results[nid] = out
+            summary = summarize(out)
+            emit(event="done", id=nid, ms=round(ms, 3), summary=summary)
+            misses += 1
+            if cache is not None:
+                cache.put(keys[nid], {"value": out, "has_obj": nid in OBJECTS, "obj": OBJECTS.get(nid), "summary": summary,
+                                      "ms": ms, "rec": rec, "bytes": estimate_bytes(summary)})
+    except Cancelled:
+        emit(event="cancelled")
+        return 1
+    emit(event="finished", total_ms=round((time.perf_counter() - t_all) * 1000.0, 3),
+         cache={"hits": hits, "misses": misses, "entries": len(cache.d) if cache is not None else 0,
+                "bytes": cache.bytes if cache is not None else 0, "saved_ms": round(saved, 3)})
     return 0
+
+
+def main():
+    with open(sys.argv[1], encoding="utf-8") as f:
+        graph = json.load(f)
+    return execute(graph)
 
 
 if __name__ == "__main__":
